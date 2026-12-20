@@ -1,0 +1,266 @@
+Could not fetch from `https://fonts.google.com/metadata/fonts`. Will retry in `1000ms`. `3` retries left.
+Could not fetch from `https://fonts.google.com/metadata/fonts`. Will retry in `1000ms`. `2` retries left.
+Could not fetch from `https://fonts.google.com/metadata/fonts`. Will retry in `1000ms`. `1` retries left.
+Could not fetch from `https://fonts.google.com/metadata/icons?key=material_symbols&incomplete=true`. Will retry in `1000ms`. `3` retries left.
+Could not fetch from `https://fonts.google.com/metadata/icons?key=material_symbols&incomplete=true`. Will retry in `1000ms`. `2` retries left.
+Could not fetch from `https://fonts.google.com/metadata/icons?key=material_symbols&incomplete=true`. Will retry in `1000ms`. `1` retries left.
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not fetch from `https://api.fontsource.org/v1/fonts`. Will retry in `1000ms`. `3` retries left.
+Could not fetch from `https://api.fontsource.org/v1/fonts`. Will retry in `1000ms`. `2` retries left.
+Could not fetch from `https://api.fontsource.org/v1/fonts`. Will retry in `1000ms`. `1` retries left.
+Could not initialize provider `fontsource`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: AggregateError [EACCES]: 
+      at internalConnectMultiple (node:net:1492:18)
+      at afterConnectMultiple (node:net:2162:7) {
+    code: 'EACCES',
+    [errors]: [ [Error], [Error], [Error] ]
+  }
+}
+Could not initialize provider `fontsource`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: AggregateError [EACCES]: 
+      at internalConnectMultiple (node:net:1492:18)
+      at afterConnectMultiple (node:net:2162:7) {
+    code: 'EACCES',
+    [errors]: [ [Error], [Error], [Error] ]
+  }
+}
+Could not initialize provider `fontsource`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: AggregateError [EACCES]: 
+      at internalConnectMultiple (node:net:1492:18)
+      at afterConnectMultiple (node:net:2162:7) {
+    code: 'EACCES',
+    [errors]: [ [Error], [Error], [Error] ]
+  }
+}
+Could not initialize provider `fontsource`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: AggregateError [EACCES]: 
+      at internalConnectMultiple (node:net:1492:18)
+      at afterConnectMultiple (node:net:2162:7) {
+    code: 'EACCES',
+    [errors]: [ [Error], [Error], [Error] ]
+  }
+}
+Could not initialize provider `fontsource`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: AggregateError [EACCES]: 
+      at internalConnectMultiple (node:net:1492:18)
+      at afterConnectMultiple (node:net:2162:7) {
+    code: 'EACCES',
+    [errors]: [ [Error], [Error], [Error] ]
+  }
+}
+Could not initialize provider `fontsource`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: AggregateError [EACCES]: 
+      at internalConnectMultiple (node:net:1492:18)
+      at afterConnectMultiple (node:net:2162:7) {
+    code: 'EACCES',
+    [errors]: [ [Error], [Error], [Error] ]
+  }
+}
+Could not initialize provider `google`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `googleicons`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: Error: connect EACCES 216.58.206.14:443
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2084:16) {
+    errno: -4092,
+    code: 'EACCES',
+    syscall: 'connect',
+    address: '216.58.206.14',
+    port: 443
+  }
+}
+Could not initialize provider `fontsource`. `unifont` will not be able to process fonts provided by this provider. [TypeError: fetch failed] {
+  [cause]: AggregateError [EACCES]: 
+      at internalConnectMultiple (node:net:1492:18)
+      at afterConnectMultiple (node:net:2162:7) {
+    code: 'EACCES',
+    [errors]: [ [Error], [Error], [Error] ]
+  }
+}
+✗ in set_fontSize: Cannot write to node with unloaded font "Plus Jakarta Sans SemiBold". Please call figma.loadFontAsync({ family: "Plus Jakarta Sans", style: "SemiBold" }) and await the returned promise first.

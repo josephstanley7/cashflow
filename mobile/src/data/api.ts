@@ -1,0 +1,274 @@
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+import type { StatementRow } from './statement-csv';
+
+function resolveApiBaseUrl(): string {
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
+  }
+  const hostUri = Constants.expoConfig?.hostUri;
+  if (hostUri && Platform.OS !== 'web') {
+    const host = hostUri.split(':')[0];
+    if (host && host !== 'localhost' && host !== '127.0.0.1') {
+      return `http://${host}:3001`;
+    }
+  }
+  return Platform.OS === 'android' ? 'http://10.0.2.2:3001' : 'http://localhost:3001';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
+
+export class ApiError extends Error {
+  constructor(public readonly code: string, public readonly status: number) {
+    super(code);
+  }
+}
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  displayName: string;
+}
+
+export interface AccountItem {
+  id: string;
+  name: string;
+  kind: 'cash' | 'momo' | 'bank' | 'susu' | 'other';
+  openingPesewas?: number;
+  openingDate?: string;
+  balancePesewas: number;
+  accessNote: string | null;
+}
+
+export interface CommitmentItem {
+  id: string;
+  kind: 'bill' | 'debt' | 'expected_income';
+  title: string;
+  counterparty: string | null;
+  amountPesewas: number;
+  interestPesewas: number;
+  interestMode: 'once' | 'per_repayment' | null;
+  dueDate: string;
+  recurrence: 'once' | 'monthly' | 'termly' | 'flexible';
+  defaultAccountId: string | null;
+  status: 'pending' | 'paid' | 'received' | 'dismissed';
+}
+
+export interface TransactionEffect {
+  accountId: string;
+  accountName: string;
+  signedPesewas: number;
+}
+
+export interface LedgerTransaction {
+  id: string;
+  kind: 'income' | 'expense' | 'transfer' | 'adjustment' | 'reversal';
+  amountPesewas: number;
+  financialDate: string;
+  category: string | null;
+  note: string | null;
+  source: string;
+  effects: TransactionEffect[];
+}
+
+export type ImportStatus = 'imported' | 'already_imported' | 'date_out_of_range' | 'possible_duplicate';
+
+export interface SummaryResponse {
+  confirmedPesewas: number;
+  reservedPesewas: number;
+  availablePesewas: number;
+  accounts: AccountItem[];
+  pendingCommitments: CommitmentItem[];
+  recentTransactions: LedgerTransaction[];
+}
+
+async function request<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
+  if (token) headers.set('authorization', `Bearer ${token}`);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, signal: controller.signal });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!res.ok) {
+      throw new ApiError(data.error || 'request_failed', res.status);
+    }
+    return data as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const api = {
+  register: (body: { email: string; displayName: string; password: string }) =>
+    request<{ token: string; user: UserProfile }>('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+
+  login: (body: { email: string; password: string }) =>
+    request<{ token: string; user: UserProfile }>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+
+  googleSignIn: (idToken: string) =>
+    request<{ token: string; user: UserProfile }>('/auth/google', { method: 'POST', body: JSON.stringify({ idToken }) }),
+
+  requestPasswordRecovery: (email: string) =>
+    request<{ accepted: boolean; message: string }>('/auth/recovery/request', { method: 'POST', body: JSON.stringify({ email }) }),
+
+  completePasswordRecovery: (token: string, password: string) =>
+    request<{ changed: boolean }>('/auth/recovery/complete', { method: 'POST', body: JSON.stringify({ token, password }) }),
+
+  getMe: (token: string) => request<UserProfile>('/api/me', {}, token),
+
+  deleteAccount: (token: string, feedback?: { reason: string; details?: string }) =>
+    request<{ deleted: boolean }>(
+      '/api/account',
+      { method: 'DELETE', ...(feedback ? { body: JSON.stringify(feedback) } : {}) },
+      token
+    ),
+
+  getSummary: (token: string) => request<SummaryResponse>('/api/summary', {}, token),
+
+  getAccounts: (token: string) => request<{ accounts: AccountItem[] }>('/api/accounts', {}, token),
+
+  createAccount: (
+    token: string,
+    body: {
+      requestId: string;
+      name: string;
+      kind: 'cash' | 'momo' | 'bank' | 'susu' | 'other';
+      openingPesewas: number;
+      openingDate?: string;
+      accessNote?: string | null;
+    }
+  ) => request<{ id: string; replayed: boolean }>('/api/accounts', { method: 'POST', body: JSON.stringify(body) }, token),
+
+  getAccountDetail: (token: string, id: string) =>
+    request<{
+      account: AccountItem;
+      trail: {
+        id: string;
+        kind: string;
+        amountPesewas: number;
+        signedPesewas: number;
+        financialDate: string;
+        category: string | null;
+        note: string | null;
+        source: string;
+      }[];
+    }>(`/api/accounts/${id}`, {}, token),
+
+  reconcileAccount: (
+    token: string,
+    id: string,
+    body: { requestId: string; observedPesewas: number; reason?: string }
+  ) =>
+    request<{ id: string; replayed: boolean }>(
+      `/api/accounts/${id}/reconcile`,
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+
+  getTransactions: (token: string, kind?: string) =>
+    request<{ transactions: LedgerTransaction[] }>(
+      `/api/transactions${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`,
+      {},
+      token
+    ),
+
+  postTransaction: (
+    token: string,
+    body: {
+      requestId: string;
+      kind: 'income' | 'expense' | 'transfer';
+      amountPesewas: number;
+      accountId: string;
+      destinationId?: string | null;
+      category?: string | null;
+      note?: string | null;
+      financialDate?: string;
+    }
+  ) =>
+    request<{ id: string; replayed: boolean }>(
+      '/api/transactions',
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+
+  getTransaction: (token: string, id: string) =>
+    request<{ transaction: LedgerTransaction }>(`/api/transactions/${id}`, {}, token),
+
+  updateTransaction: (
+    token: string,
+    id: string,
+    body: {
+      amountPesewas: number;
+      accountId: string;
+      destinationId?: string | null;
+      category?: string | null;
+      note?: string | null;
+      financialDate?: string | null;
+    }
+  ) =>
+    request<{ id: string; updated: boolean }>(
+      `/api/transactions/${id}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+      token
+    ),
+
+  deleteTransaction: (token: string, id: string) =>
+    request<{ id: string; deleted: boolean }>(`/api/transactions/${id}`, { method: 'DELETE' }, token),
+
+  getCommitments: (token: string) => request<{ commitments: CommitmentItem[] }>('/api/commitments', {}, token),
+
+  createCommitment: (
+    token: string,
+    body: {
+      requestId: string;
+      kind: 'bill' | 'debt' | 'expected_income';
+      title: string;
+      counterparty?: string | null;
+      amountPesewas: number;
+      interestPesewas?: number;
+      interestMode?: 'once' | 'per_repayment' | null;
+      dueDate: string;
+      recurrence?: 'once' | 'monthly' | 'termly' | 'flexible';
+      defaultAccountId?: string | null;
+    }
+  ) =>
+    request<{ id: string; replayed: boolean }>(
+      '/api/commitments',
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+
+  confirmCommitment: (
+    token: string,
+    id: string,
+    body: { requestId: string; accountId: string; actualPesewas?: number }
+  ) =>
+    request<{ id: string; replayed: boolean }>(
+      `/api/commitments/${id}/confirm`,
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+
+  dismissCommitment: (token: string, id: string) =>
+    request<{ dismissed: boolean }>(`/api/commitments/${id}/dismiss`, { method: 'POST' }, token),
+
+  approveStatement: (
+    token: string,
+    body: {
+      accountId: string;
+      fileDigest: string;
+      rows: (StatementRow & { acceptPossibleDuplicate?: boolean })[];
+    }
+  ) =>
+    request<{ outcomes: { row: number; status: ImportStatus }[] }>(
+      '/api/imports/approve',
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+
+  exportLedger: (token: string) => request<Record<string, unknown>>('/api/export', {}, token),
+};

@@ -1,0 +1,52 @@
+{
+  "expo": {
+    "name": "Cashflow Preview",
+    "slug": "cashflow-preview",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "cashflowpreview",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "com.cashflow.preview",
+      "adaptiveIcon": {
+        "backgroundColor": "#062b23",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-sqlite",
+      "expo-notifications",
+      "expo-font",
+      "@react-native-google-signin/google-signin",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#062B23",
+          "image": "./assets/branding/splash-emblem.png",
+          "imageWidth": 176,
+          "resizeMode": "contain"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "e56e16c2-3646-4081-b4ba-0cfd47303d81"
+      }
+    }
+  }
+}
