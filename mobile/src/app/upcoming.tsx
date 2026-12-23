@@ -235,6 +235,13 @@ export default function UpcomingScreen() {
     );
   }
 
+  function formatDueMonthLabel(isoDate: string): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+    if (!match) return 'Later';
+    const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return d.toLocaleDateString('en-GB', { month: 'long' });
+  }
+
   function renderCommitmentRow(item: CommitmentItem, idx: number, total: number) {
     const due = (item.dueDate || '').slice(0, 10);
     const isDue = due <= todayIso;
@@ -263,11 +270,19 @@ export default function UpcomingScreen() {
                     : `Renews ${due} · Monthly`}
               </Text>
               <View style={styles.rowActions}>
-                <PressScale onPress={() => openEditCommitment(item)}>
-                  <Text style={[styles.rowActionText, { color: colors.inkMuted }]}>Edit</Text>
+                <PressScale
+                  onPress={() => openEditCommitment(item)}
+                  accessibilityLabel={`Edit ${item.title}`}
+                  style={[styles.iconActionBtn, { backgroundColor: colors.soft }]}
+                >
+                  <MaterialIcons name="edit" size={14} color={colors.inkMuted} />
                 </PressScale>
-                <PressScale onPress={() => confirmDeleteCommitment(item)}>
-                  <Text style={[styles.rowActionText, { color: colors.expense }]}>Delete</Text>
+                <PressScale
+                  onPress={() => confirmDeleteCommitment(item)}
+                  accessibilityLabel={`Delete ${item.title}`}
+                  style={[styles.iconActionBtn, { backgroundColor: colors.expenseSoft }]}
+                >
+                  <MaterialIcons name="delete-outline" size={14} color={colors.expense} />
                 </PressScale>
               </View>
             </View>
@@ -287,7 +302,7 @@ export default function UpcomingScreen() {
               ) : (
                 <View style={[styles.confirmChip, { backgroundColor: colors.soft }]}>
                   <Text style={{ fontFamily: fonts.semiBold, fontSize: 11, color: colors.inkMuted }}>
-                    Later
+                    {formatDueMonthLabel(due)}
                   </Text>
                 </View>
               )}
@@ -357,11 +372,19 @@ export default function UpcomingScreen() {
               {isDebt ? 'Flexible repayment' : `Due ${due} · ${item.recurrence}`}
             </Text>
             <View style={styles.rowActions}>
-              <PressScale onPress={() => openEditCommitment(item)}>
-                <Text style={[styles.rowActionText, { color: colors.inkMuted }]}>Edit</Text>
+              <PressScale
+                onPress={() => openEditCommitment(item)}
+                accessibilityLabel={`Edit ${item.title}`}
+                style={[styles.iconActionBtn, { backgroundColor: colors.soft }]}
+              >
+                <MaterialIcons name="edit" size={14} color={colors.inkMuted} />
               </PressScale>
-              <PressScale onPress={() => confirmDeleteCommitment(item)}>
-                <Text style={[styles.rowActionText, { color: colors.expense }]}>Delete</Text>
+              <PressScale
+                onPress={() => confirmDeleteCommitment(item)}
+                accessibilityLabel={`Delete ${item.title}`}
+                style={[styles.iconActionBtn, { backgroundColor: colors.expenseSoft }]}
+              >
+                <MaterialIcons name="delete-outline" size={14} color={colors.expense} />
               </PressScale>
             </View>
           </View>
@@ -381,7 +404,7 @@ export default function UpcomingScreen() {
             ) : (
               <View style={[styles.confirmChip, { backgroundColor: colors.soft }]}>
                 <Text style={{ fontFamily: fonts.semiBold, fontSize: 11, color: colors.inkMuted }}>
-                  Later
+                  {formatDueMonthLabel(due)}
                 </Text>
               </View>
             )}
@@ -643,8 +666,8 @@ const styles = StyleSheet.create({
   iconBox: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   rowTitle: { fontFamily: fonts.semiBold, fontSize: 15 },
   rowSub: { fontFamily: fonts.regular, fontSize: 12, marginTop: 2 },
-  rowActions: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 6 },
-  rowActionText: { fontFamily: fonts.semiBold, fontSize: 12 },
+  rowActions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  iconActionBtn: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   amount: { fontFamily: fonts.bold, fontSize: 15, fontVariant: ['tabular-nums'] },
   confirmChip: { height: 26, paddingHorizontal: 10, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   divider: { height: 1 },
