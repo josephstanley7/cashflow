@@ -46,12 +46,15 @@ export default function UpcomingScreen() {
 
   if (ready && !token) return <Redirect href="/onboarding" />;
 
+  const isOwedToMeDebt = (i: CommitmentItem) =>
+    i.kind === 'expected_income' && (Boolean(i.counterparty) || i.title.toLowerCase().endsWith(' owes me'));
+
   const subscriptions = items.filter((i) => i.kind === 'subscription');
-  const billsAndDebt = items.filter((i) => i.kind === 'bill' || i.kind === 'debt');
-  const expectedIncome = items.filter((i) => i.kind === 'expected_income');
+  const billsAndDebt = items.filter((i) => i.kind === 'bill' || i.kind === 'debt' || isOwedToMeDebt(i));
+  const expectedIncome = items.filter((i) => i.kind === 'expected_income' && !isOwedToMeDebt(i));
 
   const currentMonthYm = new Date().toISOString().slice(0, 7);
-  const reservedTotal = [...subscriptions, ...billsAndDebt]
+  const reservedTotal = [...subscriptions, ...items.filter((i) => i.kind === 'bill' || i.kind === 'debt')]
     .filter((i) => (i.dueDate || '').slice(0, 7) <= currentMonthYm)
     .reduce((acc, i) => acc + i.amountPesewas, 0);
   const expectedTotal = expectedIncome.reduce((acc, i) => acc + i.amountPesewas, 0);
@@ -72,8 +75,8 @@ export default function UpcomingScreen() {
   const filteredItems = items
     .filter((item) => {
       if (activeFilter === 'subscriptions' && item.kind !== 'subscription') return false;
-      if (activeFilter === 'bills_debts' && item.kind !== 'bill' && item.kind !== 'debt') return false;
-      if (activeFilter === 'income' && item.kind !== 'expected_income') return false;
+      if (activeFilter === 'bills_debts' && item.kind !== 'bill' && item.kind !== 'debt' && !isOwedToMeDebt(item)) return false;
+      if (activeFilter === 'income' && (item.kind !== 'expected_income' || isOwedToMeDebt(item))) return false;
       if (!normalizedQuery) return true;
       const haystack = `${item.title} ${item.counterparty ?? ''} ${item.kind} ${item.recurrence}`.toLowerCase();
       return haystack.includes(normalizedQuery);

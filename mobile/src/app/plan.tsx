@@ -1,7 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CalendarDateField } from '@/components/ui/CalendarDateField';
@@ -26,6 +26,20 @@ const SUB_PRESETS = ['Netflix', 'Spotify', 'iCloud+', 'YouTube', 'MTN Fibre', 'G
 
 function isoOffsetDays(days: number): string {
   return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+}
+
+function advanceDateOneMonth(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return isoDate;
+  const year = Number(match[1]);
+  const month = Number(match[2]); // 1-12
+  const day = Number(match[3]);
+  const nextMonthIndex = month; // 0-indexed next month
+  const targetYear = year + Math.floor(nextMonthIndex / 12);
+  const targetMonth = nextMonthIndex % 12; // 0-11
+  const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const clampedDay = Math.min(day, lastDay);
+  return `${targetYear}-${String(targetMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
 export default function PlanCommitmentScreen() {
@@ -57,24 +71,25 @@ export default function PlanCommitmentScreen() {
   const [interestText, setInterestText] = useState('');
   const [interestMode, setInterestMode] = useState<'once' | 'per_repayment'>('once');
   const [dueDate, setDueDate] = useState(() => isoOffsetDays(7));
+  const [pastSubModalVisible, setPastSubModalVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
-      void getCategories('expense').then((list) => {
+      void getCategories('expense', user?.id).then((list) => {
         const active = list.filter((c) => !c.archived);
         const names = active.map((c) => c.name);
         setExpenseCategories(names);
         setSubscriptionCategories(active.filter((c) => c.isSubscription).map((c) => c.name));
         if (names.length > 0 && !names.includes(selectedBillCat)) setSelectedBillCat(names[0]);
       });
-      void getCategories('income').then((list) => {
+      void getCategories('income', user?.id).then((list) => {
         const active = list.filter((c) => !c.archived).map((c) => c.name);
         setIncomeCategories(active);
         if (active.length > 0 && !active.includes(selectedIncomeCat)) setSelectedIncomeCat(active[0]);
       });
-    }, [selectedBillCat, selectedIncomeCat])
+    }, [selectedBillCat, selectedIncomeCat, user?.id])
   );
 
   const accounts = summary?.accounts ?? [];
@@ -112,7 +127,7 @@ export default function PlanCommitmentScreen() {
     }
     try {
       const targetKind = kind === 'expected_income' ? 'income' : 'expense';
-      const updated = await addCustomCategory(targetKind, trimmed);
+      const updated = await addCustomCategory(targetKind, trimmed, false, user?.id);
       const matched = updated.find((c) => c.toLowerCase() === trimmed.toLowerCase()) ?? trimmed;
       if (targetKind === 'income') {
         setIncomeCategories(updated);
@@ -125,6 +140,59 @@ export default function PlanCommitmentScreen() {
       setAddingCat(false);
     } catch {
       setError('Could not add category.');
+    }
+  }
+
+  async function commitSave(effectiveDueDate: string) {
+    if (loading || !token) return;
+    setError(null);
+    const amt = parseMoneyPesewas(amountText);
+    const interestTrimmed = interestText.trim();
+    const interest = interestTrimmed === '' ? 0 : parseMoneyPesewas(interestTrimmed);
+    const effectiveTitle =
+      kind === 'subscription'
+        ? subName.trim()
+        : kind === 'debt'
+          ? counterparty.trim()
+            ? debtDirection === 'i_owe'
+              ? `Owe ${counterparty.trim()}`
+              : `${counterparty.trim()} owes me`
+            : ''
+          : kind === 'expected_income'
+            ? selectedIncomeCat
+            : selectedBillCat;
+
+    if (!effectiveTitle || amt === null || amt <= 0) return;
+    const safeInterest = kind === 'debt' ? (interest ?? 0) : 0;
+
+    setLoading(true);
+    try {
+      await api.createCommitment(token, {
+        requestId: newRequestId(),
+        kind: kind === 'debt' && debtDirection === 'owed_to_me' ? 'expected_income' : kind,
+        title: effectiveTitle,
+        counterparty: kind === 'debt' ? counterparty.trim() || null : null,
+        amountPesewas: amt,
+        interestPesewas: safeInterest,
+        interestMode: kind === 'debt' ? interestMode : null,
+        dueDate: effectiveDueDate,
+        recurrence: kind === 'subscription' ? 'monthly' : kind === 'debt' ? 'flexible' : recurrence,
+        defaultAccountId: kind === 'subscription' ? resolvedSubAccountId : null,
+      });
+      if (kind === 'subscription') {
+        await ensureSubscriptionCategory(effectiveTitle, user?.id);
+      }
+      if (user) {
+        await ensureRemindersEnabled(user.id).catch(() => {});
+      }
+      setPastSubModalVisible(false);
+      await refresh();
+      router.back();
+    } catch (e) {
+      setPastSubModalVisible(false);
+      setError(e instanceof ApiError ? e.code.replace(/_/g, ' ') : 'Could not save commitment');
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -165,35 +233,14 @@ export default function PlanCommitmentScreen() {
       setError('Enter a valid non-negative interest amount (e.g. 0.00).');
       return;
     }
-    const safeInterest = kind === 'debt' ? (interest ?? 0) : 0;
 
-    setLoading(true);
-    try {
-      await api.createCommitment(token, {
-        requestId: newRequestId(),
-        kind: kind === 'debt' && debtDirection === 'owed_to_me' ? 'expected_income' : kind,
-        title: effectiveTitle,
-        counterparty: kind === 'debt' ? counterparty.trim() || null : null,
-        amountPesewas: amt,
-        interestPesewas: safeInterest,
-        interestMode: kind === 'debt' ? interestMode : null,
-        dueDate,
-        recurrence: kind === 'subscription' ? 'monthly' : kind === 'debt' ? 'flexible' : recurrence,
-        defaultAccountId: kind === 'subscription' ? resolvedSubAccountId : null,
-      });
-      if (kind === 'subscription') {
-        await ensureSubscriptionCategory(effectiveTitle);
-      }
-      if (user) {
-        await ensureRemindersEnabled(user.id).catch(() => {});
-      }
-      await refresh();
-      router.back();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.code.replace(/_/g, ' ') : 'Could not save commitment');
-    } finally {
-      setLoading(false);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (kind === 'subscription' && dueDate < todayIso) {
+      setPastSubModalVisible(true);
+      return;
     }
+
+    await commitSave(dueDate);
   }
 
   return (
@@ -556,7 +603,13 @@ export default function PlanCommitmentScreen() {
 
           <View style={{ height: 1, backgroundColor: colors.divider }} />
           <CalendarDateField
-            label={kind === 'subscription' ? 'Monthly billing date' : 'Due date'}
+            label={
+              kind === 'subscription'
+                ? 'Monthly billing date'
+                : kind === 'debt'
+                  ? 'Target repayment date'
+                  : 'Due date'
+            }
             value={dueDate}
             onChange={setDueDate}
           />
@@ -575,9 +628,13 @@ export default function PlanCommitmentScreen() {
           <Animated.View entering={reduced ? undefined : FadeIn.duration(160)} style={[styles.summaryPill, { backgroundColor: colors.debtSoft }]}>
             <MaterialIcons name="info" size={16} color={colors.debt} />
             <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: colors.debt, flex: 1 }}>
-              {debtDirection === 'i_owe'
-                ? `You owe ${counterparty.trim() || 'them'} ${formatGHS(totalDebtPesewas)} total.`
-                : `${counterparty.trim() || 'They'} owe you ${formatGHS(totalDebtPesewas)} total.`}
+              {interestMode === 'per_repayment' && previewInterestPesewas > 0
+                ? debtDirection === 'i_owe'
+                  ? `You owe ${counterparty.trim() || 'them'} ${formatGHS(previewAmtPesewas)} principal + ${formatGHS(previewInterestPesewas)} interest per repayment.`
+                  : `${counterparty.trim() || 'They'} owe you ${formatGHS(previewAmtPesewas)} principal + ${formatGHS(previewInterestPesewas)} interest per repayment.`
+                : debtDirection === 'i_owe'
+                  ? `You owe ${counterparty.trim() || 'them'} ${formatGHS(totalDebtPesewas)} total.`
+                  : `${counterparty.trim() || 'They'} owe you ${formatGHS(totalDebtPesewas)} total.`}
             </Text>
           </Animated.View>
         ) : null}
@@ -593,6 +650,53 @@ export default function PlanCommitmentScreen() {
           <PrimaryButton label="Save plan" icon="check" loading={loading} onPress={handleSave} />
         </View>
       </ScrollView>
+
+      <Modal
+        visible={pastSubModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { if (!loading) setPastSubModalVisible(false); }}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => { if (!loading) setPastSubModalVisible(false); }}
+          />
+          <SurfaceCard style={styles.modalCard}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: colors.infoSoft, alignItems: 'center', justifyContent: 'center' }}>
+                <MaterialIcons name="event-repeat" size={20} color={colors.info} />
+              </View>
+              <Text style={{ flex: 1, fontFamily: fonts.bold, fontSize: 18, color: colors.ink }}>
+                Paid for this month?
+              </Text>
+            </View>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: colors.inkMuted }}>
+              {dueDate} is in the past. Have you already paid {subName.trim() || 'this subscription'} for the current month?
+            </Text>
+            <View style={{ gap: 10, marginTop: 4 }}>
+              <PrimaryButton
+                label="Yes, remind me next month"
+                icon="check"
+                loading={loading}
+                onPress={() => void commitSave(advanceDateOneMonth(dueDate))}
+              />
+              <PressScale
+                disabled={loading}
+                onPress={() => void commitSave(dueDate)}
+                style={[
+                  styles.modalSecondaryBtn,
+                  { backgroundColor: colors.expenseSoft, borderColor: 'rgba(158, 58, 38, 0.25)' },
+                ]}
+              >
+                <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.expense }}>
+                  No, remind me daily at 9:00 AM
+                </Text>
+              </PressScale>
+            </View>
+          </SurfaceCard>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -622,4 +726,7 @@ const styles = StyleSheet.create({
   dateChip: { height: 32, paddingHorizontal: 12, borderRadius: 9, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   summaryPill: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, marginTop: 12 },
   errBox: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 14, marginTop: 14 },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(9, 26, 20, 0.54)', justifyContent: 'center', paddingHorizontal: 20 },
+  modalCard: { padding: 20, gap: 14, borderRadius: 22 },
+  modalSecondaryBtn: { minHeight: 48, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
 });

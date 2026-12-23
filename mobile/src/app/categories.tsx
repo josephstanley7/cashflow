@@ -11,7 +11,7 @@ import { fonts } from '@/theme/tokens';
 export default function ManageCategoriesScreen() {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const { colors } = useSession();
+  const { colors, user } = useSession();
 
   const [kind, setKind] = useState<'expense' | 'income'>('expense');
   const [items, setItems] = useState<CategoryItem[]>([]);
@@ -19,12 +19,12 @@ export default function ManageCategoriesScreen() {
   const [newIsSub, setNewIsSub] = useState(false);
 
   useEffect(() => {
-    void getCategories(kind).then(setItems);
-  }, [kind]);
+    void getCategories(kind, user?.id).then(setItems);
+  }, [kind, user?.id]);
 
   async function persist(next: CategoryItem[]) {
     setItems(next);
-    await saveCategories(kind, next);
+    await saveCategories(kind, next, user?.id);
   }
 
   async function handleAdd() {

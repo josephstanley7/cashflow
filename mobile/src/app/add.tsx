@@ -26,7 +26,7 @@ export default function AddTransactionScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ kind?: string }>();
-  const { token, summary, colors, refresh } = useSession();
+  const { token, user, summary, colors, refresh } = useSession();
 
   const accounts = useMemo(() => summary?.accounts ?? [], [summary?.accounts]);
   const kind: TxKind =
@@ -69,12 +69,12 @@ export default function AddTransactionScreen() {
   useFocusEffect(
     useCallback(() => {
       if (kind === 'transfer') return;
-      void getCategories(kind).then((list) => {
+      void getCategories(kind, user?.id).then((list) => {
         const active = list.filter((c) => !c.archived).map((c) => c.name);
         setCategories(active);
         setCategory((prev) => (prev && active.includes(prev) ? prev : active[0] ?? ''));
       });
-    }, [kind])
+    }, [kind, user?.id])
   );
 
   async function handleAddInlineCategory() {
@@ -85,7 +85,7 @@ export default function AddTransactionScreen() {
       return;
     }
     try {
-      const updated = await addCustomCategory(kind, trimmed);
+      const updated = await addCustomCategory(kind, trimmed, false, user?.id);
       setCategories(updated);
       const matched = updated.find((c) => c.toLowerCase() === trimmed.toLowerCase()) ?? trimmed;
       selectCategory(matched);

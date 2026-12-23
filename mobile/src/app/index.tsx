@@ -68,13 +68,20 @@ export default function TodayScreen() {
   const pending = summary?.pendingCommitments ?? [];
   const recent = summary?.recentTransactions ?? [];
   const todayIso = new Date().toISOString().slice(0, 10);
-  const actionablePending = pending.filter(
-    (item) =>
-      (item.dueDate || '').slice(0, 10) <= todayIso &&
-      (!item.snoozedUntil || item.snoozedUntil.slice(0, 10) <= todayIso)
-  );
+  const duePending = pending.filter((item) => (item.dueDate || '').slice(0, 10) <= todayIso);
   const dueSubscription =
-    actionablePending.find((item) => item.kind === 'subscription' && item.status === 'pending') ?? null;
+    duePending.find(
+      (item) =>
+        item.kind === 'subscription' &&
+        item.status === 'pending' &&
+        (!item.snoozedUntil || item.snoozedUntil.slice(0, 10) <= todayIso)
+    ) ?? null;
+  const actionablePending = duePending.filter((item) => {
+    if (item.kind === 'subscription' && item.status === 'pending') {
+      return Boolean(item.snoozedUntil && item.snoozedUntil.slice(0, 10) > todayIso);
+    }
+    return !item.snoozedUntil || item.snoozedUntil.slice(0, 10) <= todayIso;
+  });
   const promptCommitment =
     activeSubPrompt ?? (dueSubscription && !dismissedPromptIds.includes(dueSubscription.id) ? dueSubscription : null);
 

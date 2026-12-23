@@ -149,6 +149,18 @@ function effectiveDateForReminder(item: CommitmentItem): string {
   return snoozed && snoozed > due ? snoozed : due;
 }
 
+function isDueOrOverdue(dueDate: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dueDate);
+  if (!match) return false;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const target = new Date(y, m - 1, d);
+  return target <= today;
+}
+
 export function syncReminders(
   userId: string,
   items: CommitmentItem[],
@@ -158,20 +170,36 @@ export function syncReminders(
     if (Platform.OS === 'web') return { scheduledCount: 0, failedCount: 0 };
     await ensureNotificationChannel();
     const scheduled = (await Notifications.getAllScheduledNotificationsAsync()).filter((r) => r.identifier.startsWith(PREFIX));
-    const desired = new Map<string, { date: Date; kind: CommitmentItem['kind']; title: string; commitmentId: string }>();
+    const desired = new Map<string, { date: Date; daily: boolean; kind: CommitmentItem['kind']; title: string; commitmentId: string }>();
     const allowed = preference.enabled && await getReminderPermission();
     if (allowed) {
       for (const item of items) {
         if (item.status !== 'pending') continue;
-        const date = reminderDate(effectiveDateForReminder(item), preference.hour);
-        if (date) desired.set(notificationId(userId, item.id), { date, kind: item.kind, title: item.title, commitmentId: item.id });
+        const effective = effectiveDateForReminder(item);
+        const isOverdueSub = item.kind === 'subscription' && isDueOrOverdue(effective);
+        if (isOverdueSub) {
+          const dailyDate = new Date();
+          dailyDate.setHours(preference.hour, 0, 0, 0);
+          desired.set(notificationId(userId, item.id), {
+            date: dailyDate,
+            daily: true,
+            kind: item.kind,
+            title: item.title,
+            commitmentId: item.id,
+          });
+          continue;
+        }
+        const date = reminderDate(effective, preference.hour);
+        if (date) desired.set(notificationId(userId, item.id), { date, daily: false, kind: item.kind, title: item.title, commitmentId: item.id });
       }
     }
     let alreadyScheduled = 0;
     for (const request of scheduled) {
       const target = desired.get(request.identifier);
       const when = request.content.data?.dueAt;
-      if (!target || when !== target.date.toISOString()) {
+      const isDaily = request.content.data?.daily === true;
+      const matchKey = target ? (target.daily ? `daily:${preference.hour}` : target.date.toISOString()) : null;
+      if (!target || (target.daily ? !isDaily || when !== matchKey : isDaily || when !== matchKey)) {
         await Notifications.cancelScheduledNotificationAsync(request.identifier).catch(() => {});
       } else {
         desired.delete(request.identifier);
@@ -182,20 +210,34 @@ export function syncReminders(
     let failedCount = 0;
     for (const [identifier, target] of desired) {
       const isSub = target.kind === 'subscription';
+      const dueAtValue = target.daily ? `daily:${preference.hour}` : target.date.toISOString();
       const content: Notifications.NotificationContentInput = {
         title: isSub ? 'Subscription check-in' : 'Cashflow reminder',
         body: isSub
           ? `${target.title} is due. Tap to confirm if it has been paid.`
           : `${target.title} needs your review.`,
-        data: { route: '/upcoming', commitmentId: target.commitmentId, dueAt: target.date.toISOString() },
+        data: { route: '/upcoming', commitmentId: target.commitmentId, dueAt: dueAtValue, daily: target.daily },
         sound: true,
       };
       try {
-        await Notifications.scheduleNotificationAsync({
-          identifier,
-          content,
-          trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: target.date, channelId: CHANNEL },
-        });
+        if (target.daily) {
+          await Notifications.scheduleNotificationAsync({
+            identifier,
+            content,
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.DAILY,
+              hour: preference.hour,
+              minute: 0,
+              channelId: CHANNEL,
+            },
+          });
+        } else {
+          await Notifications.scheduleNotificationAsync({
+            identifier,
+            content,
+            trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: target.date, channelId: CHANNEL },
+          });
+        }
         newlyScheduled += 1;
       } catch {
         // Android 14+ may deny exact DATE alarms; fall back to an inexact TIME_INTERVAL trigger.
