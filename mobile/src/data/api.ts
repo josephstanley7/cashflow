@@ -7,9 +7,7 @@ function resolveApiBaseUrl(): string {
     return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
   }
   if (!__DEV__) {
-    console.error(
-      'EXPO_PUBLIC_API_URL is not set in a non-dev build; falling back to local URL which will not work on physical devices.'
-    );
+    return 'https://cashflow-api-nine.vercel.app';
   }
   const hostUri = Constants.expoConfig?.hostUri;
   if (hostUri && Platform.OS !== 'web') {
