@@ -3,7 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { Redirect, useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PinSetupModal } from '@/components/ui/AppLockScreen';
 import { BottomNav, TabFade, PressScale, ScreenHeader, SecondaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
@@ -12,9 +12,16 @@ import { api } from '@/data/api';
 import { authenticateBiometric, getBiometricSupport, setBiometricsPreference, type BiometricSupport } from '@/data/app-lock';
 import { useSession } from '@/data/session';
 import { clearReminders, getReminderPermission, getReminderPreference, requestReminderPermission, saveReminderPreference, syncReminders } from '@/data/reminders';
-import { fonts } from '@/theme/tokens';
+import { fonts, type ThemePreference } from '@/theme/tokens';
 
 const HOLD_DELETE_MS = 1800;
+
+const THEME_CYCLE: ThemePreference[] = ['system', 'light', 'dark'];
+const THEME_META: Record<ThemePreference, { label: string; icon: keyof typeof MaterialIcons.glyphMap }> = {
+  system: { label: 'Auto', icon: 'brightness-auto' },
+  light: { label: 'Light', icon: 'light-mode' },
+  dark: { label: 'Dark', icon: 'dark-mode' },
+};
 
 const DELETE_REASONS = [
   'Too complicated to use',
@@ -33,7 +40,8 @@ function getInitials(name?: string): string {
 export default function ProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { ready, token, user, summary, colors, themeMode, themePreference, hasPinLock, biometricsEnabled, refreshLockState, toggleTheme, startTour, signOut } = useSession();
+  const reduced = useReducedMotion();
+  const { ready, token, user, summary, colors, themeMode, themePreference, setThemePreference, hasPinLock, biometricsEnabled, refreshLockState, startTour, signOut } = useSession();
   const [pinModalMode, setPinModalMode] = useState<'setup' | 'change' | 'disable' | null>(null);
   const [bioSupport, setBioSupport] = useState<BiometricSupport>({ available: false, enrolled: false, label: 'Biometrics' });
   const [bioBusy, setBioBusy] = useState(false);
@@ -285,10 +293,10 @@ export default function ProfileScreen() {
             <View style={styles.row}>
               <View style={styles.rowLeft}>
                 <View style={[styles.iconBox, { backgroundColor: colors.soft }]}>
-                  <MaterialIcons name={themeMode === 'dark' ? 'dark-mode' : 'light-mode'} size={18} color={colors.ink} />
+                  <MaterialIcons name={THEME_META[themePreference].icon} size={18} color={colors.goldText} />
                 </View>
                 <View>
-                  <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.ink }}>Dark appearance</Text>
+                  <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.ink }}>Appearance</Text>
                   <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>
                     {themePreference === 'system'
                       ? `System (${themeMode === 'dark' ? 'Forest night' : 'Warm cream'})`
@@ -299,20 +307,34 @@ export default function ProfileScreen() {
                 </View>
               </View>
               <View ref={themeSwitchRef} collapsable={false}>
-                <Switch
-                  value={themeMode === 'dark'}
-                  onValueChange={() => {
-                    if (themeSwitchRef.current?.measureInWindow) {
+                <PressScale
+                  onPress={() => {
+                    const nextIdx = (THEME_CYCLE.indexOf(themePreference) + 1) % THEME_CYCLE.length;
+                    const nextPref = THEME_CYCLE[nextIdx];
+                    void Haptics.selectionAsync();
+                    if (!reduced && themeSwitchRef.current?.measureInWindow) {
                       themeSwitchRef.current.measureInWindow((x, y, w, h) => {
-                        toggleTheme({ x: x + w / 2, y: y + h / 2 });
+                        setThemePreference(nextPref, { x: x + w / 2, y: y + h / 2 });
                       });
                     } else {
-                      toggleTheme();
+                      setThemePreference(nextPref);
                     }
                   }}
-                  trackColor={{ false: colors.border, true: colors.income }}
-                  thumbColor="#FFFFFF"
-                />
+                  accessibilityLabel={`Theme: ${THEME_META[themePreference].label}`}
+                  accessibilityHint="Double tap to switch between Auto, Light, and Dark appearance"
+                  style={[
+                    styles.themePill,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: themeMode === 'dark' ? '#2A5544' : colors.border,
+                    },
+                  ]}
+                >
+                  <MaterialIcons name={THEME_META[themePreference].icon} size={16} color={colors.goldText} />
+                  <Text style={[styles.themePillText, { color: colors.ink }]}>
+                    {THEME_META[themePreference].label}
+                  </Text>
+                </PressScale>
               </View>
             </View>
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
@@ -703,6 +725,16 @@ const styles = StyleSheet.create({
   rowLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
   iconBox: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   divider: { height: 1 },
+  themePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  themePillText: { fontFamily: fonts.semiBold, fontSize: 13 },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(6, 43, 35, 0.55)', justifyContent: 'center', padding: 20 },
   modalSheet: { borderRadius: 22, borderWidth: 1, padding: 20, maxHeight: '88%' },
   reasonRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, borderWidth: 1.5, minHeight: 48 },
