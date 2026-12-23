@@ -1,5 +1,11 @@
 # Build log
 
+## 2026-12-23 — Intuitive SVG charts, EAS Update OTA & Google Sign-In APK env fix
+
+- **Insights & Accounts SVG charts (`mobile/src/components/ui/InsightsCharts.tsx`, `mobile/src/app/insights.tsx`, `mobile/src/app/accounts.tsx`)**: Added theme-adaptive `PaceArcChart` and `MonthClockChart` on Insights Overview, `OrbitRingsChart` on Insights Budgets, `GoalProgressRing` on Insights Goals, and `BalanceSplitRing` on Accounts, replacing the basic horizontal spending bars.
+- **EAS Update (`mobile/app.json`, `mobile/eas.json`, `mobile/package.json`)**: Installed `expo-updates` and ran `eas update:configure` (`runtimeVersion: appVersion`) so future JS/UI updates can be delivered silently in the background without reinstalling an APK.
+- **Google Sign-In APK config (`mobile/eas.json`)**: Added `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` to `preview` and `production` build profiles in `eas.json` so cloud APK builds no longer fail with `google_sign_in_not_configured`.
+
 ## 2026-12-23 — Onboarding completion confetti
 
 - **Falling confetti celebration (`mobile/src/app/onboarding.tsx`, `mobile/package.json`)**: Added the maintained `react-native-confetti-cannon` library (Expo Go compatible) on the final "You're all set" step, with 90 pieces falling from the top of the screen in the app's emerald, gold, and sky palette with fade-out. It sits in a non-interactive overlay (`pointerEvents="none"`) and is skipped under Reduce Motion. Verified with `npm run typecheck` and `npm run lint` (0 errors, 0 warnings). Not yet seen on a device.

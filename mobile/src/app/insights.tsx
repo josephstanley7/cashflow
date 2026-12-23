@@ -15,6 +15,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ModalHeader, PressScale, PrimaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import {
+  GoalProgressRing,
+  MonthClockChart,
+  OrbitRingsChart,
+  PaceArcChart,
+} from '@/components/ui/InsightsCharts';
 import { useToast } from '@/components/ui/MotionPrimitives';
 import { api, type LedgerTransaction } from '@/data/api';
 import {
@@ -114,15 +120,22 @@ export default function InsightsScreen() {
     let incomePesewas = 0;
     let spentPesewas = 0;
     const byCategory = new Map<string, number>();
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    const dailyTotalsPesewas = Array.from({ length: daysInMonth }, () => 0);
 
     for (const tx of transactions) {
-      if ((tx.financialDate || '').slice(0, 7) !== monthKey) continue;
+      const dateStr = tx.financialDate || '';
+      if (dateStr.slice(0, 7) !== monthKey) continue;
       if (tx.kind === 'income') {
         incomePesewas += tx.amountPesewas;
       } else if (tx.kind === 'expense') {
         spentPesewas += tx.amountPesewas;
         const cat = (tx.category || 'Uncategorized').trim() || 'Uncategorized';
         byCategory.set(cat, (byCategory.get(cat) ?? 0) + tx.amountPesewas);
+        const dayNum = Number.parseInt(dateStr.slice(8, 10), 10);
+        if (Number.isFinite(dayNum) && dayNum >= 1 && dayNum <= daysInMonth) {
+          dailyTotalsPesewas[dayNum - 1] += tx.amountPesewas;
+        }
       }
     }
 
@@ -134,14 +147,44 @@ export default function InsightsScreen() {
       }))
       .sort((a, b) => b.amountPesewas - a.amountPesewas);
 
+    const today = new Date();
+    const isCurrentMonth = today.getFullYear() === year && today.getMonth() === monthIndex;
+    const isPastMonth =
+      year < today.getFullYear() || (year === today.getFullYear() && monthIndex < today.getMonth());
+    const dayOfMonth = isCurrentMonth ? today.getDate() : isPastMonth ? daysInMonth : 1;
+
     return {
       incomePesewas,
       spentPesewas,
       netPesewas: incomePesewas - spentPesewas,
       byCategory,
       categories,
+      daysInMonth,
+      dayOfMonth,
+      dailyTotalsPesewas,
     };
-  }, [transactions, monthKey]);
+  }, [transactions, monthKey, year, monthIndex]);
+
+  const totalPlanPesewas = useMemo(
+    () => budgets.reduce((sum, b) => sum + b.limitPesewas, 0),
+    [budgets]
+  );
+
+  const chartPalette = useMemo(
+    () => [colors.income, colors.info, colors.gold, colors.debt, colors.expense],
+    [colors.income, colors.info, colors.gold, colors.debt, colors.expense]
+  );
+
+  const orbitItems = useMemo(
+    () =>
+      budgets.map((b, idx) => ({
+        name: b.category,
+        spentPesewas: monthlyStats.byCategory.get(b.category) ?? 0,
+        limitPesewas: b.limitPesewas,
+        color: chartPalette[idx % chartPalette.length],
+      })),
+    [budgets, monthlyStats.byCategory, chartPalette]
+  );
 
   function stepMonth(delta: number) {
     void Haptics.selectionAsync();
@@ -360,6 +403,27 @@ export default function InsightsScreen() {
             </View>
           </SurfaceCard>
 
+          <SurfaceCard style={{ padding: 16, gap: 10 }}>
+            <Text style={[styles.cardSubhead, { color: colors.ink }]}>Spending pace</Text>
+            <PaceArcChart
+              spentPesewas={monthlyStats.spentPesewas}
+              planPesewas={totalPlanPesewas}
+              incomePesewas={monthlyStats.incomePesewas}
+              dayOfMonth={monthlyStats.dayOfMonth}
+              daysInMonth={monthlyStats.daysInMonth}
+            />
+          </SurfaceCard>
+
+          <SurfaceCard style={{ padding: 16, gap: 10 }}>
+            <Text style={[styles.cardSubhead, { color: colors.ink }]}>Month clock</Text>
+            <MonthClockChart
+              dailyTotalsPesewas={monthlyStats.dailyTotalsPesewas}
+              dayOfMonth={monthlyStats.dayOfMonth}
+              daysInMonth={monthlyStats.daysInMonth}
+              totalSpentPesewas={monthlyStats.spentPesewas}
+            />
+          </SurfaceCard>
+
           <SurfaceCard style={{ padding: 16, gap: 12 }}>
             <Text style={[styles.cardSubhead, { color: colors.ink }]}>Spending by category</Text>
             {monthlyStats.categories.length === 0 ? (
@@ -367,27 +431,20 @@ export default function InsightsScreen() {
                 No expenses recorded in {monthLabel}.
               </Text>
             ) : (
-              monthlyStats.categories.map((item) => (
-                <View key={item.category} style={{ gap: 6 }}>
-                  <View style={styles.barHeader}>
-                    <Text style={[styles.barTitle, { color: colors.ink }]} numberOfLines={1}>
-                      {item.category}
-                    </Text>
-                    <Text style={[styles.barAmount, { color: colors.inkMuted }]}>
-                      {formatGHS(item.amountPesewas)} · {item.pct}%
-                    </Text>
-                  </View>
-                  <View style={[styles.barTrack, { backgroundColor: colors.soft }]}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        {
-                          backgroundColor: colors.strong,
-                          width: `${Math.min(100, Math.max(4, item.pct))}%`,
-                        },
-                      ]}
-                    />
-                  </View>
+              monthlyStats.categories.map((item, idx) => (
+                <View key={item.category} style={styles.rankedRow}>
+                  <View
+                    style={[
+                      styles.rankedDot,
+                      { backgroundColor: chartPalette[idx % chartPalette.length] },
+                    ]}
+                  />
+                  <Text style={[styles.barTitle, { color: colors.ink, flex: 1 }]} numberOfLines={1}>
+                    {item.category}
+                  </Text>
+                  <Text style={[styles.barAmount, { color: colors.inkMuted }]}>
+                    {formatGHS(item.amountPesewas)} · {item.pct}%
+                  </Text>
                 </View>
               ))
             )}
@@ -469,7 +526,13 @@ export default function InsightsScreen() {
               </Text>
             </SurfaceCard>
           ) : (
-            <SurfaceCard style={{ padding: 16, gap: 14 }}>
+            <>
+              <SurfaceCard style={{ padding: 16, gap: 12 }}>
+                <Text style={[styles.cardSubhead, { color: colors.ink }]}>Budget rings</Text>
+                <OrbitRingsChart items={orbitItems} />
+              </SurfaceCard>
+
+              <SurfaceCard style={{ padding: 16, gap: 14 }}>
               {budgets.map((b, idx) => {
                 const spent = monthlyStats.byCategory.get(b.category) ?? 0;
                 const ratio = b.limitPesewas > 0 ? spent / b.limitPesewas : 0;
@@ -510,7 +573,8 @@ export default function InsightsScreen() {
                   </View>
                 );
               })}
-            </SurfaceCard>
+              </SurfaceCard>
+            </>
           )}
         </View>
         ) : null}
@@ -569,8 +633,9 @@ export default function InsightsScreen() {
                 const pct = g.targetPesewas > 0 ? Math.round((g.savedPesewas / g.targetPesewas) * 100) : 0;
                 const isContributing = contributingGoalId === g.id;
                 return (
-                  <View key={g.id} style={{ gap: 8 }}>
+                  <View key={g.id} style={{ gap: 10 }}>
                     <View style={styles.barHeader}>
+                      <GoalProgressRing savedPesewas={g.savedPesewas} targetPesewas={g.targetPesewas} size={56} />
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.barTitle, { color: colors.ink }]}>{g.title}</Text>
                         <Text style={[styles.barSub, { color: colors.inkMuted }]}>
@@ -601,18 +666,6 @@ export default function InsightsScreen() {
                           <MaterialIcons name="delete-outline" size={20} color={colors.inkSubtle} />
                         </Pressable>
                       </View>
-                    </View>
-
-                    <View style={[styles.barTrack, { backgroundColor: colors.soft }]}>
-                      <View
-                        style={[
-                          styles.barFill,
-                          {
-                            backgroundColor: colors.income,
-                            width: `${Math.min(100, Math.max(g.savedPesewas > 0 ? 4 : 0, pct))}%`,
-                          },
-                        ]}
-                      />
                     </View>
 
                     {isContributing ? (
@@ -749,6 +802,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+  },
+  rankedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 4,
+  },
+  rankedDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
   },
   barTitle: {
     fontFamily: fonts.semiBold,

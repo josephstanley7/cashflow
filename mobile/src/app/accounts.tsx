@@ -4,6 +4,7 @@ import React from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNav, TabFade, PressScale, ScreenHeader, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { BalanceSplitRing } from '@/components/ui/InsightsCharts';
 import { OdometerText } from '@/components/ui/MotionPrimitives';
 import { useSession } from '@/data/session';
 import { fonts, formatGHS } from '@/theme/tokens';
@@ -94,6 +95,15 @@ export default function AccountsScreen() {
             ) : null}
           </View>
         </SurfaceCard>
+
+        {accounts.length > 0 && accounts.some((a) => a.balancePesewas > 0) ? (
+          <SurfaceCard style={{ padding: 16, gap: 12 }}>
+            <Text style={{ fontFamily: fonts.semiBold, fontSize: 14, color: colors.ink }}>
+              Balance split by type
+            </Text>
+            <BalanceSplitRing accounts={accounts} />
+          </SurfaceCard>
+        ) : null}
 
         {accounts.length > 0 ? (
           <SurfaceCard>

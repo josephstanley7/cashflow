@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cashflow · Chart explorations</title>
+<style>
+:root{
+  --canvas:#FAF6EA;--surface:#FFFFFF;--soft:#F2EEE3;--ink:#0F2F23;--muted:#4E6156;--subtle:#6B7C72;
+  --border:#E2DDD0;--divider:#ECE8DC;--strong:#0F2F23;--gold:#B88F42;--goldtext:#7E5F24;
+  --c0:#1F6B48;--c1:#B88F42;--c2:#2F586B;--c3:#9E3A26;--c4:#584A63;--c5:#8C8A7A;--onc:#FFFFFF;
+  --grid:rgba(15,47,35,.10);--halo:#FFFFFF;
+}
+[data-theme="dark"]{
+  --canvas:#091A14;--surface:#112920;--soft:#163328;--ink:#F5F2E8;--muted:#B8C9BA;--subtle:#8DA394;
+  --border:#204235;--divider:#1C3A2E;--strong:#16382B;--gold:#E3B963;--goldtext:#E3B963;
+  --c0:#68C495;--c1:#E3B963;--c2:#7DB5CC;--c3:#EB8B78;--c4:#B7A7C7;--c5:#A5A793;--onc:#091A14;
+  --grid:rgba(245,242,232,.10);--halo:#112920;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--ink);font-family:"Plus Jakarta Sans",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5;transition:background .3s,color .3s}
+.wrap{max-width:1240px;margin:0 auto;padding:28px 20px 80px}
+header{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+h1{font-family:"Cormorant Garamond",Georgia,serif;font-size:42px;line-height:1.05;margin:0 0 6px;letter-spacing:-.5px}
+.lede{color:var(--muted);max-width:640px;margin:0}
+.toggle{border:1px solid var(--border);background:var(--surface);color:var(--ink);border-radius:999px;padding:10px 16px;font:600 13px inherit;cursor:pointer;min-height:44px}
+.rules{margin:26px 0 8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.rule{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:14px 16px}
+.rule b{display:block;font-size:13px;margin-bottom:3px}
+.rule span{font-size:12.5px;color:var(--muted)}
+.picks{position:sticky;top:0;z-index:5;margin:18px -20px 6px;padding:10px 20px;background:color-mix(in srgb,var(--canvas) 88%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--border);font-size:13px;color:var(--muted)}
+.picks strong{color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(372px,1fr));gap:22px;margin-top:20px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:24px;padding:18px 18px 16px;display:flex;flex-direction:column;gap:10px}
+.card h2{margin:0;font-size:17px;letter-spacing:-.2px}
+.tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--goldtext);background:color-mix(in srgb,var(--gold) 14%,transparent);padding:3px 9px;border-radius:999px;margin-bottom:4px}
+.desc{margin:0;font-size:13px;color:var(--muted)}
+.why{margin:0;font-size:12px;color:var(--subtle);border-left:2px solid var(--gold);padding-left:9px}
+.stage{background:var(--canvas);border:1px solid var(--divider);border-radius:18px;padding:12px;display:flex;justify-content:center}
+svg{display:block;max-width:100%;height:auto;overflow:visible}
+svg text{font-family:inherit;fill:var(--ink)}
+.detail{min-height:42px;font-size:13px;background:var(--soft);border-radius:12px;padding:9px 12px;color:var(--ink)}
+.pick{align-self:flex-start;border:1px solid var(--border);background:transparent;color:var(--ink);border-radius:999px;padding:9px 16px;font:600 13px inherit;cursor:pointer;min-height:44px}
+.pick[aria-pressed="true"]{background:var(--strong);color:#fff;border-color:var(--strong)}
+[data-theme="dark"] .pick[aria-pressed="true"]{background:var(--c0);color:#091A14;border-color:var(--c0)}
+[data-msg]{cursor:pointer;transition:opacity .2s}
+.dim [data-msg]{opacity:.35}
+.dim [data-msg].on{opacity:1}
+.legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+@keyframes pop{from{opacity:0;transform:scale(.4)}to{opacity:1;transform:scale(1)}}
+@keyframes sweep{from{stroke-dashoffset:var(--len)}to{stroke-dashoffset:0}}
+.wf{animation:pop .45s cubic-bezier(.23,1,.32,1) both;transform-box:fill-box;transform-origin:center}
+.ring{stroke-dasharray:var(--len);animation:sweep 1.1s cubic-bezier(.23,1,.32,1) both}
+@media (prefers-reduced-motion:reduce){.wf,.ring{animation:none}}
+footer{margin-top:40px;color:var(--subtle);font-size:12.5px;max-width:760px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div>
+    <h1>Seeing your money, not reading it.</h1>
+    <p class="lede">Ten original chart concepts for Cashflow's Insights screen, all drawn with the app's own palette and dummy December data. Tap any shape to read it, flip the theme, and press <b>Pick this</b> on the ones you want built.</p>
+  </div>
+  <button class="toggle" id="theme" aria-label="Toggle light or dark theme">Switch to dark</button>
+</header>
+
+<section class="rules" aria-label="Design rules used">
+  <div class="rule"><b>Data-ink ratio (Tufte)</b><span>Every drop of ink must carry data. No heavy grids, no 3D, no decoration that isn't a number.</span></div>
+  <div class="rule"><b>One loud thing (pre-attentive)</b><span>The eye reads colour, size and position in under 200 ms, so only the key insight gets the strong accent.</span></div>
+  <div class="rule"><b>Gestalt grouping</b><span>Proximity and shared colour tell the brain what belongs together, so a category keeps one colour everywhere.</span></div>
+  <div class="rule"><b>Max six hues, never colour alone</b><span>Six categories at most, the smallest in a neutral tone. Direct labels and numbers back up every colour for colour-blind users.</span></div>
+  <div class="rule"><b>Length beats angle and area</b><span>People judge length best (Cleveland and McGill). Creative shapes are always paired with exact numbers so beauty never hides accuracy.</span></div>
+  <div class="rule"><b>Mobile: tap, 44 px, vertical</b><span>No hover. Tap to reveal exact figures, 44 px touch targets, scroll down rather than sideways.</span></div>
+</section>
+
+<div class="picks" id="picks" aria-live="polite">Nothing picked yet.</div>
+<div class="grid" id="grid"></div>
+
+<footer>
+  Sample data only: income GH₵ 6,200, spending GH₵ 4,650 against a GH₵ 5,000 plan, saved GH₵ 1,550. Reading rules came from published data-visualisation guidance (Tufte, Gestalt, Cleveland and McGill, WCAG colour contrast, mobile chart guidance). The shapes are original drawings for Cashflow, not copied from another app.
+</footer>
+</div>
+
+<script>
+const $ = (s,r=document)=>r.querySelector(s);
+const fmt = n => 'GH₵ ' + Math.round(n).toLocaleString('en-GH');
+const css = v => `var(--${v})`;
+const cats = [
+  {n:'Bills & rent',v:1520,b:1600,c:0},
+  {n:'Food',v:1240,b:1100,c:1},
+  {n:'Transport',v:640,b:800,c:2},
+  {n:'Shopping',v:420,b:600,c:3},
+  {n:'Giving',v:450,b:500,c:4},
+  {n:'Data & airtime',v:380,b:400,c:5},
+];
+const INCOME=6200, SPENT=cats.reduce((a,c)=>a+c.v,0), PLAN=cats.reduce((a,c)=>a+c.b,0), SAVED=INCOME-SPENT;
+function rng(seed){let s=seed;return()=>{s=(s*1664525+1013904223)%4294967296;return s/4294967296}}
+function smooth(pts){let d=`M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;for(let i=1;i<pts.length;i++){const[x0,y0]=pts[i-1],[x1,y1]=pts[i],mx=(x0+x1)/2;d+=` C${mx.toFixed(1)} ${y0.toFixed(1)},${mx.toFixed(1)} ${y1.toFixed(1)},${x1.toFixed(1)} ${y1.toFixed(1)}`}return d}
+const polar=(cx,cy,r,a)=>[cx+r*Math.cos(a),cy+r*Math.sin(a)];
+const arc=(cx,cy,r,a0,a1)=>{const[x0,y0]=polar(cx,cy,r,a0),[x1,y1]=polar(cx,cy,r,a1);return `M${x0.toFixed(2)} ${y0.toFixed(2)} A${r} ${r} 0 ${(a1-a0)>Math.PI?1:0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`};
+const halo = 'paint-order:stroke;stroke:var(--halo);stroke-width:3px;stroke-linejoin:round';
+const legend = items => `<div class="legend">${items.map(c=>`<span><i style="background:var(--c${c.c})"></i>${c.n}</span>`).join('')}</div>`;
+
+/* 1. Orbit rings */
+function rings(){
+  const cx=170,cy=150,R0=128,gap=19,sw=13;let g='';
+  cats.forEach((c,i)=>{
+    const r=R0-i*gap,p=c.v/c.b,len=2*Math.PI*r,over=p>1;
+    g+=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" style="stroke:var(--c${c.c});opacity:.16" stroke-width="${sw}"/>`;
+    g+=`<circle data-msg="${c.n}: ${fmt(c.v)} of ${fmt(c.b)} (${Math.round(p*100)}%)${over?' · over by '+fmt(c.v-c.b):''}" class="ring" cx="${cx}" cy="${cy}" r="${r}" fill="none" style="stroke:var(--c${c.c});--len:${len*Math.min(p,1)}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${len*Math.min(p,1)} ${len}" transform="rotate(-90 ${cx} ${cy})"/>`;
+    if(over){g+=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" style="stroke:var(--halo)" stroke-width="3" stroke-dasharray="${len*(p-1)} ${len}" stroke-linecap="round" transform="rotate(-90 ${cx} ${cy})"/>`}
+  });
+  g+=`<text x="${cx}" y="${cy-4}" text-anchor="middle" font-size="22" font-weight="700">${Math.round(SPENT/PLAN*100)}%</text><text x="${cx}" y="${cy+13}" text-anchor="middle" font-size="9.5" style="fill:var(--muted)">of plan used</text>`;
+  return `<svg viewBox="0 0 340 300" width="340" role="img" aria-label="Concentric rings, one per category, filling toward its monthly limit">${g}</svg>`;
+}
+
+/* 2. Treemap */
+function squarify(items,W,H){
+  const tot=items.reduce((a,b)=>a+b.v,0),nodes=items.map(i=>({...i,area:i.v/tot*W*H})),out=[];
+  let x=0,y=0,w=W,h=H,row=[],i=0;
+  const worst=(r,s)=>{const t=r.reduce((a,b)=>a+b.area,0),mx=Math.max(...r.map(q=>q.area)),mn=Math.min(...r.map(q=>q.area));return Math.max(s*s*mx/(t*t),t*t/(s*s*mn))};
+  const lay=r=>{const t=r.reduce((a,b)=>a+b.area,0);if(w>=h){const rw=t/h;let yy=y;r.forEach(q=>{const rh=q.area/rw;out.push({...q,x,y:yy,w:rw,h:rh});yy+=rh});x+=rw;w-=rw}else{const rh=t/w;let xx=x;r.forEach(q=>{const rw=q.area/rh;out.push({...q,x:xx,y,w:rw,h:rh});xx+=rw});y+=rh;h-=rh}};
+  while(i<nodes.length){const s=Math.min(w,h),n=nodes[i],nr=row.concat(n);if(!row.length||worst(row,s)>=worst(nr,s)){row=nr;i++}else{lay(row);row=[]}}
+  if(row.length)lay(row);return out;
+}
+function treemap(){
+  const t=squarify([...cats].sort((a,b)=>b.v-a.v),340,260);
+  const body=t.map(q=>{
+    const big=q.w>95&&q.h>62;
+    return `<g data-msg="${q.n}: ${fmt(q.v)} · ${Math.round(q.v/SPENT*100)}% of everything you spent">
+      <rect x="${q.x+2}" y="${q.y+2}" width="${q.w-4}" height="${q.h-4}" rx="14" style="fill:var(--c${q.c})"/>
+      <text x="${q.x+12}" y="${q.y+24}" font-size="${big?13:11}" font-weight="700" style="fill:var(--onc)">${q.n}</text>
+      <text x="${q.x+12}" y="${q.y+(big?44:40)}" font-size="${big?18:12}" font-weight="700" style="fill:var(--onc);opacity:.92">${fmt(q.v)}</text></g>`;
+  }).join('');
+  return `<svg viewBox="0 0 340 260" width="340" role="img" aria-label="Treemap, each block's area is its share of spending">${body}</svg>`;
+}
+
+/* 3. Cashflow river (Sankey) */
+function river(){
+  const inc=[{n:'Salary',v:5000,c:0},{n:'Side hustle',v:900,c:1},{n:'Gifts',v:300,c:2}];
+  const bk=[{n:'Fixed',v:1900,c:5},{n:'Everyday',v:2300,c:1},{n:'Giving',v:450,c:4},{n:'Saved',v:SAVED,c:0}];
+  const out=[{n:'Bills & rent',v:1520,c:0,from:'Fixed'},{n:'Data & airtime',v:380,c:5,from:'Fixed'},{n:'Food',v:1240,c:1,from:'Everyday'},{n:'Transport',v:640,c:2,from:'Everyday'},{n:'Shopping',v:420,c:3,from:'Everyday'},{n:'Giving',v:450,c:4,from:'Giving'},{n:'Kept',v:SAVED,c:0,from:'Saved'}];
+  const H=300,k=(H-3*14)/INCOME,xs=[70,172,262],nw=9;
+  function place(list,gap){let y=(H-(list.reduce((a,b)=>a+b.v*k,0)+gap*(list.length-1)))/2;return list.map(n=>{const o={...n,y,h:n.v*k,off:0};y+=n.h===undefined?n.v*k+gap:n.v*k+gap;return o})}
+  const L0=place(inc,16),L1=place(bk,16),L2=place(out,9);
+  let links='';
+  L0.forEach(s=>{L1.forEach(t=>{const v=s.v*t.v/INCOME,h=v*k,sy=s.y+s.off+h/2,ty=t.y+(t.inOff||0)+h/2;s.off+=h;t.inOff=(t.inOff||0)+h;
+    links+=`<path data-msg="${s.n} → ${t.n}: ${fmt(v)}" d="M${xs[0]+nw} ${sy} C${(xs[0]+xs[1])/2} ${sy},${(xs[0]+xs[1])/2} ${ty},${xs[1]} ${ty}" fill="none" style="stroke:var(--c${s.c});opacity:.34" stroke-width="${h}"/>`})});
+  L1.forEach(s=>{s.off=0});
+  L2.forEach(t=>{const s=L1.find(b=>b.n===t.from),h=t.v*k,sy=s.y+s.off+h/2,ty=t.y+h/2;s.off+=h;
+    links+=`<path data-msg="${s.n} → ${t.n}: ${fmt(t.v)}" d="M${xs[1]+nw} ${sy} C${(xs[1]+xs[2])/2} ${sy},${(xs[1]+xs[2])/2} ${ty},${xs[2]} ${ty}" fill="none" style="stroke:var(--c${t.c});opacity:.4" stroke-width="${h}"/>`});
+  const nodes=(L,x,side)=>L.map(n=>`<rect x="${x}" y="${n.y}" width="${nw}" height="${n.h}" rx="3" style="fill:var(--c${n.c})"/><text x="${side==='l'?x-6:x+nw+6}" y="${n.y+n.h/2+4}" text-anchor="${side==='l'?'end':'start'}" font-size="10.5" font-weight="600" style="${halo}">${n.n}</text>`).join('');
+  return `<svg viewBox="0 0 340 ${H}" width="340" role="img" aria-label="Flow from income sources through buckets to categories">${links}${nodes(L0,xs[0],'l')}${nodes(L1,xs[1],'m').replace(/text-anchor="start"/g,'text-anchor="start"')}${nodes(L2,xs[2],'r')}</svg>`;
+}
+
+/* 4. Heatmap calendar with no-spend rings */
+function heat(){
+  const r=rng(7),days=[];
+  for(let d=1;d<=31;d++){const wd=(d+0)%7;let v=d>23?null:(r()<.2?0:Math.round((r()**1.7)*340+(wd===5||wd===6?60:0)));days.push(v)}
+  const cell=40,gap=5,ox=3,oy=26;
+  const lv=v=>v===0?0:v<80?1:v<180?2:v<320?3:4;
+  let g=['M','T','W','T','F','S','S'].map((d,i)=>`<text x="${ox+i*(cell+gap)+cell/2}" y="14" text-anchor="middle" font-size="10" style="fill:var(--subtle)">${d}</text>`).join('');
+  days.forEach((v,i)=>{const d=i+1,pos=i+1,col=pos%7,row=Math.floor(pos/7),x=ox+col*(cell+gap),y=oy+row*(cell+gap);
+    if(v===null){g+=`<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="11" fill="none" style="stroke:var(--grid)" stroke-dasharray="3 4"/><text x="${x+cell/2}" y="${y+cell/2+4}" text-anchor="middle" font-size="10" style="fill:var(--subtle);opacity:.6">${d}</text>`;return}
+    const l=lv(v),op=[0,.22,.42,.7,1][l];
+    g+=`<g data-msg="Dec ${d}: ${v===0?'no spending, a clean day':fmt(v)}">
+      <rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="11" style="fill:${v===0?'var(--soft)':'var(--c3)'};opacity:${v===0?1:op}"/>
+      ${v===0?`<circle cx="${x+cell/2}" cy="${y+cell/2}" r="9" fill="none" style="stroke:var(--gold)" stroke-width="2"/>`:''}
+      <text x="${x+cell/2}" y="${y+cell/2+4}" text-anchor="middle" font-size="10.5" font-weight="700" style="fill:${l>=3?'var(--onc)':'var(--ink)'}">${d}</text></g>`});
+  const noSpend=days.filter(v=>v===0).length;
+  g+=`<text x="${ox}" y="${oy+6*(cell+gap)+4}" font-size="11" style="fill:var(--muted)">Gold ring = no-spend day · ${noSpend} so far</text>`;
+  return `<svg viewBox="0 0 ${ox*2+7*(cell+gap)-gap} ${oy+6*(cell+gap)+12}" width="340" role="img" aria-label="Calendar heatmap of daily spending">${g}</svg>`;
+}
+
+/* 5. Waffle */
+function waffle(){
+  const parts=[{n:'Needs',v:31,c:5},{n:'Wants',v:44,c:1},{n:'Kept',v:25,c:0}];
+  const s=27,gap=4,ox=14,oy=8;let idx=0,g='';
+  const own=[];parts.forEach(p=>{for(let i=0;i<p.v;i++)own.push(p)});
+  for(let n=0;n<100;n++){const row=9-Math.floor(n/10),col=n%10,p=own[n],x=ox+col*(s+gap),y=oy+row*(s+gap);
+    g+=`<rect class="wf" data-msg="${p.n}: ${p.v}% of income · about ${fmt(INCOME*p.v/100)}" x="${x}" y="${y}" width="${s}" height="${s}" rx="8" style="fill:var(--c${p.c});animation-delay:${n*9}ms"/>`}
+  g+=`<g transform="translate(${ox+10*(s+gap)+6} 24)"></g>`;
+  return `<svg viewBox="0 0 340 ${oy+10*(s+gap)+4}" width="340" role="img" aria-label="Waffle of 100 squares showing where each 100 pesewas of income went"><g>${g}</g></svg>${legend(parts.map(p=>({n:p.n+' '+p.v+'%',c:p.c})))}`;
+}
+
+/* 6. Stream */
+const months=['Jul','Aug','Sep','Oct','Nov','Dec'];
+const series=[[1500,1500,1520,1520,1520,1520],[900,1050,980,1300,1180,1240],[700,640,720,600,780,640],[300,520,260,380,640,420],[400,450,380,450,500,450],[320,350,340,360,370,380]];
+function stream(){
+  const W=340,H=250,px=22,xs=months.map((_,i)=>px+i*(W-2*px-44)/(months.length-1)),k=170/Math.max(...months.map((_,m)=>series.reduce((a,s)=>a+s[m],0)));
+  let g='';
+  const tops=months.map((_,m)=>{const t=series.reduce((a,s)=>a+s[m],0)*k;return H/2-t/2});
+  const lower=[...Array(cats.length)].map(()=>[]),upper=[...Array(cats.length)].map(()=>[]);
+  months.forEach((_,m)=>{let y=tops[m];series.forEach((s,i)=>{upper[i].push([xs[m],y]);y+=s[m]*k;lower[i].push([xs[m],y])})});
+  series.forEach((s,i)=>{const d=smooth(upper[i])+' '+smooth([...lower[i]].reverse()).replace(/^M/,'L')+'Z';
+    g+=`<path data-msg="${cats[i].n}: ${s.map((v,m)=>months[m]+' '+v).join(' · ')}" d="${d}" style="fill:var(--c${cats[i].c});stroke:var(--halo)" stroke-width="1.4"/>`;
+    const my=(upper[i][5][1]+lower[i][5][1])/2;g+=`<text x="${xs[5]+8}" y="${my+4}" font-size="10" font-weight="600">${cats[i].n.split(' ')[0]}</text>`});
+  months.forEach((m,i)=>g+=`<text x="${xs[i]}" y="${H-6}" text-anchor="middle" font-size="10" style="fill:var(--subtle)">${m}</text>`);
+  return `<svg viewBox="0 0 ${W} ${H}" width="340" role="img" aria-label="Streamgraph of six months of spending by category">${g}</svg>`;
+}
+
+/* 7. Bump ranks */
+function bump(){
+  const W=340,H=250,px=44,xs=months.map((_,i)=>px+i*(W-2*px)/5),yr=r=>22+r*38;
+  const ranks=months.map((_,m)=>series.map((s,i)=>({i,v:s[m]})).sort((a,b)=>b.v-a.v).map((o,r)=>[o.i,r]).reduce((a,[i,r])=>(a[i]=r,a),[]));
+  let g='';
+  cats.forEach((c,i)=>{const pts=months.map((_,m)=>[xs[m],yr(ranks[m][i])]);
+    g+=`<g data-msg="${c.n}: ${ranks.map((r,m)=>months[m]+' #'+(r[i]+1)).join(' · ')}"><path d="${smooth(pts)}" fill="none" style="stroke:var(--c${c.c})" stroke-width="10" stroke-linecap="round" opacity=".85"/>${pts.map((p,m)=>`<circle cx="${p[0]}" cy="${p[1]}" r="10" style="fill:var(--c${c.c});stroke:var(--halo)" stroke-width="2"/><text x="${p[0]}" y="${p[1]+3.5}" text-anchor="middle" font-size="10" font-weight="700" style="fill:var(--onc)">${ranks[m][i]+1}</text>`).join('')}</g>`});
+  months.forEach((m,i)=>g+=`<text x="${xs[i]}" y="10" text-anchor="middle" font-size="10" style="fill:var(--subtle)">${m}</text>`);
+  return `<svg viewBox="0 0 ${W} ${H}" width="340" role="img" aria-label="Rank of each category by month">${g}<text x="4" y="${H-2}" font-size="10" style="fill:var(--subtle)">1 = biggest spend that month</text></svg>`;
+}
+
+/* 8. Beeswarm */
+function swarm(){
+  const rows=[{n:'Food',c:1,seed:3,count:34,out:238},{n:'Transport',c:2,seed:9,count:26,out:null},{n:'Shopping',c:3,seed:5,count:14,out:222}];
+  const W=340,rh=84,x0=14,x1=326,scale=a=>x0+(a/250)*(x1-x0),R=4.6;let g='';
+  rows.forEach((row,ri)=>{const r=rng(row.seed),vals=[];for(let i=0;i<row.count;i++)vals.push(Math.round(6+Math.exp(r()*3.1)*3.2));if(row.out)vals.push(row.out);vals.sort((a,b)=>a-b);
+    const placed=[],cy=ri*rh+52;
+    vals.forEach(v=>{const x=scale(v);let y=0,step=0;while(placed.some(p=>Math.hypot(p.x-x,p.y-y)<2*R+.8)){step++;y=(step%2?1:-1)*Math.ceil(step/2)*(R*1.05)}placed.push({x,y,v});
+      const big=row.out&&v===row.out;g+=`<circle data-msg="${row.n}: ${fmt(v)}${big?' · your biggest one this month':''}" cx="${x.toFixed(1)}" cy="${cy+y}" r="${big?R+2.5:R}" style="fill:var(--c${row.c});stroke:var(--halo)" stroke-width="1.2" opacity="${big?1:.82}"/>`});
+    g+=`<text x="${x0}" y="${ri*rh+14}" font-size="11" font-weight="700">${row.n}</text><text x="${x1}" y="${ri*rh+14}" text-anchor="end" font-size="10" style="fill:var(--muted)">${vals.length} purchases</text><line x1="${x0}" x2="${x1}" y1="${cy+34}" y2="${cy+34}" style="stroke:var(--grid)"/>`});
+  [0,50,100,150,200,250].forEach(t=>g+=`<text x="${scale(t)}" y="${rows.length*rh+4}" text-anchor="middle" font-size="9.5" style="fill:var(--subtle)">${t}</text>`);
+  return `<svg viewBox="0 0 ${W} ${rows.length*rh+14}" width="340" role="img" aria-label="Every purchase as a dot along an amount scale">${g}</svg>`;
+}
+
+/* 9. Month clock */
+function clock(){
+  const r=rng(11),cx=170,cy=150,r0=62,days=[];
+  for(let d=1;d<=31;d++)days.push(d>23?null:(r()<.18?0:Math.round(r()**1.6*330+(d%7>4?70:0))));
+  const mx=Math.max(...days.filter(v=>v!==null));let g='';
+  days.forEach((v,i)=>{const a=-Math.PI/2+i*2*Math.PI/31,len=v===null?10:Math.max(4,v/mx*66),[x0,y0]=polar(cx,cy,r0,a),[x1,y1]=polar(cx,cy,r0+len,a);
+    g+=`<line data-msg="Dec ${i+1}: ${v===null?'still ahead':v===0?'no spending':fmt(v)}" x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke-linecap="round" stroke-width="6.5" style="stroke:${v===null?'var(--grid)':v===0?'var(--gold)':'var(--c'+(v>mx*.7?3:0)+')'}"/>`;
+    if(i%5===0||i===22){const[lx,ly]=polar(cx,cy,r0+86,a);g+=`<text x="${lx}" y="${ly+3.5}" text-anchor="middle" font-size="9.5" style="fill:var(--subtle)">${i+1}</text>`}});
+  const t=days.reduce((a,b)=>a+(b||0),0);
+  g+=`<text x="${cx}" y="${cy-2}" text-anchor="middle" font-size="19" font-weight="700">${fmt(SPENT)}</text><text x="${cx}" y="${cy+14}" text-anchor="middle" font-size="9.5" style="fill:var(--muted)">day 23 of 31</text>`;
+  return `<svg viewBox="0 0 340 300" width="340" role="img" aria-label="Circular month clock, spike length is that day's spending">${g}</svg>`;
+}
+
+/* 10. Pace arc */
+function pace(){
+  const cx=170,cy=170,r=128,sw=20,spentP=SPENT/PLAN,elapsed=23/31,A0=Math.PI,A1=2*Math.PI;
+  const at=p=>A0+p*Math.PI;let g=`<path d="${arc(cx,cy,r,A0,A1)}" fill="none" style="stroke:var(--soft)" stroke-width="${sw}" stroke-linecap="round"/>`;
+  g+=`<path data-msg="Spent so far: ${fmt(SPENT)} of ${fmt(PLAN)} planned (${Math.round(spentP*100)}%)" d="${arc(cx,cy,r,A0,at(spentP))}" fill="none" style="stroke:var(--c1)" stroke-width="${sw}" stroke-linecap="round"/>`;
+  const[tx0,ty0]=polar(cx,cy,r-sw/2-6,at(elapsed)),[tx1,ty1]=polar(cx,cy,r+sw/2+10,at(elapsed)),[lx,ly]=polar(cx,cy,r+sw/2+24,at(elapsed));
+  g+=`<g data-msg="Day 23 of 31: you would normally have used ${Math.round(elapsed*100)}% (${fmt(PLAN*elapsed)}). You've used ${Math.round(spentP*100)}%."><line x1="${tx0}" y1="${ty0}" x2="${tx1}" y2="${ty1}" style="stroke:var(--ink)" stroke-width="3" stroke-linecap="round"/><text x="${lx}" y="${ly}" text-anchor="middle" font-size="10" font-weight="700">Today</text></g>`;
+  g+=`<text x="${cx}" y="${cy-42}" text-anchor="middle" font-size="11" style="fill:var(--muted)">Left in plan</text><text x="${cx}" y="${cy-12}" text-anchor="middle" font-size="30" font-weight="700">${fmt(PLAN-SPENT)}</text><text x="${cx}" y="${cy+10}" text-anchor="middle" font-size="11" font-weight="600" style="fill:var(--c3)">${fmt(SPENT-PLAN*elapsed)} ahead of pace</text>`;
+  g+=`<text x="${cx-r}" y="${cy+30}" text-anchor="middle" font-size="10" style="fill:var(--subtle)">0</text><text x="${cx+r}" y="${cy+30}" text-anchor="middle" font-size="10" style="fill:var(--subtle)">${fmt(PLAN)}</text>`;
+  return `<svg viewBox="0 0 340 215" width="340" role="img" aria-label="Half-circle gauge comparing spending with where you should be today">${g}</svg>`;
+}
+
+const defs=[
+  {id:'rings',t:'Orbit rings',tag:'Budget limits',f:rings,leg:true,d:'One ring per category, each closing as it nears its monthly limit. Food has gone past its ring and wraps around.',w:'Replaces the budget bars. Closing a ring is a satisfying goal, and over-budget is visible without reading anything.'},
+  {id:'tree',t:'Spend blocks',tag:'Where it went',f:treemap,d:'Every category is a block. The more you spent, the bigger the block. Bills and Food take over the screen immediately.',w:'Area shows share at a glance. Exact amounts sit inside every block so nothing relies on area alone.'},
+  {id:'river',t:'Cashflow river',tag:'Income to spending',f:river,d:'Money flows from where it came in, through fixed, everyday, giving and saved, to the exact category it ended in.',w:'Answers the question people really ask: where did my salary go? Widths are proportional, so surplus or deficit is obvious.'},
+  {id:'heat',t:'Spending calendar',tag:'Habits',f:heat,d:'Each day is a tile that gets warmer the more you spend. A gold ring marks a day you spent nothing.',w:'Shows patterns like heavy Fridays. The no-spend ring turns saving into a streak worth keeping.'},
+  {id:'waffle',t:'100 squares',tag:'Split of income',f:waffle,d:'Each square is 1% of income: needs, wants and what you kept. They fill in one by one when the page opens.',w:'Counting squares is easy for any reader, so it explains proportions better than a pie chart.'},
+  {id:'stream',t:'Spending river',tag:'6-month trend',f:stream,leg:true,d:'Categories flow side by side over six months. Fat parts mean heavy months, thin parts mean calm ones.',w:'Shows seasons, like a Shopping swell in November, as one organic story instead of six separate bars.'},
+  {id:'bump',t:'Rank race',tag:'Habit shifts',f:bump,d:'Not how much, but which category is biggest each month. Watch Food and Shopping swap places.',w:'Ranks are simple for people to judge, and they show habit change that raw amounts hide.'},
+  {id:'swarm',t:'Every purchase',tag:'Outliers',f:swarm,d:'One dot per purchase along an amount scale. Crowds mean everyday buys, lonely dots mean the splurges.',w:'Aggregates hide the one GH₵ 238 impulse buy. Here it is impossible to miss.'},
+  {id:'clock',t:'Month clock',tag:'Daily rhythm',f:clock,d:'The month is a dial and each day is a spike. Today is where the spikes stop. Gold marks no-spend days.',w:'Compact, memorable and unique to Cashflow. Spike length is the most accurate thing the eye can read.'},
+  {id:'pace',t:'Pace arc',tag:'Safe to spend',f:pace,d:'A half-circle gauge for the month. The dark tick is where you would normally be today, so you see the gap instantly.',w:'Tells people if they are ahead or behind without a table. One number in the middle, one accent colour.'}
+];
+const grid=$('#grid');
+defs.forEach(def=>{
+  const card=document.createElement('article');card.className='card';card.id=def.id;
+  card.innerHTML=`<div><span class="tag">${def.tag}</span><h2>${def.t}</h2></div><p class="desc">${def.d}</p><div class="stage">${def.f()}</div>${def.leg?legend(cats):''}<div class="detail" aria-live="polite">Tap any shape to read its exact figure.</div><p class="why">${def.w}</p><button class="pick" aria-pressed="false" data-pick="${def.id}">Pick this</button>`;
+  grid.appendChild(card);
+});
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-msg]');
+  if(t){const card=t.closest('.card'),st=card.querySelector('.stage');card.querySelector('.detail').textContent=t.dataset.msg;
+    st.querySelectorAll('[data-msg].on').forEach(n=>n.classList.remove('on'));t.classList.add('on');st.classList.add('dim');return}
+  const b=e.target.closest('[data-pick]');if(b){const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);b.textContent=on?'Picked ✓':'Pick this';savePicks()}
+});
+function savePicks(){const ids=[...document.querySelectorAll('[data-pick][aria-pressed="true"]')].map(b=>b.dataset.pick);localStorage.setItem('cf-chart-picks',JSON.stringify(ids));renderPicks(ids)}
+function renderPicks(ids){const names=ids.map(i=>defs.find(d=>d.id===i).t);$('#picks').innerHTML=ids.length?`<strong>${ids.length} picked:</strong> ${names.join(' · ')}`:'Nothing picked yet. Press <strong>Pick this</strong> on the charts you like.'}
+try{const saved=JSON.parse(localStorage.getItem('cf-chart-picks')||'[]');saved.forEach(i=>{const b=document.querySelector(`[data-pick="${i}"]`);if(b){b.setAttribute('aria-pressed','true');b.textContent='Picked ✓'}});renderPicks(saved)}catch(e){}
+$('#theme').addEventListener('click',()=>{const d=document.documentElement,dark=d.dataset.theme==='dark';d.dataset.theme=dark?'light':'dark';$('#theme').textContent=dark?'Switch to dark':'Switch to light'});
+</script>
+</body>
+</html>

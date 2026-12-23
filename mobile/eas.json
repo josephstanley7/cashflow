@@ -1,36 +1,43 @@
-{
-  "cli": {
-    "version": ">= 16.0.0",
-    "appVersionSource": "remote"
-  },
-  "build": {
-    "development": {
-      "developmentClient": true,
-      "distribution": "internal",
-      "android": {
-        "buildType": "apk"
-      }
-    },
-    "preview": {
-      "distribution": "internal",
-      "env": {
-        "EXPO_PUBLIC_API_URL": "https://cashflow-api-nine.vercel.app"
-      },
-      "android": {
-        "buildType": "apk"
-      }
-    },
-    "production": {
-      "autoIncrement": true,
-      "env": {
-        "EXPO_PUBLIC_API_URL": "https://cashflow-api-nine.vercel.app"
-      },
-      "android": {
-        "buildType": "apk"
-      }
-    }
-  },
-  "submit": {
-    "production": {}
-  }
+﻿{
+    "cli":  {
+                "version":  ">= 16.0.0",
+                "appVersionSource":  "remote"
+            },
+    "build":  {
+                  "development":  {
+                                      "developmentClient":  true,
+                                      "distribution":  "internal",
+                                      "android":  {
+                                                      "buildType":  "apk"
+                                                  },
+                                      channel: "development"
+                                  },
+                  "preview":  {
+                                  "distribution":  "internal",
+                                  "env":  {
+                                              "EXPO_PUBLIC_API_URL":  "https://cashflow-api-nine.vercel.app",
+                                              "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID":  "103185265888-iumdb5kqkhoos33loocthsrkhv9hueno.apps.googleusercontent.com"
+                                          },
+                                  "android":  {
+                                                  "buildType":  "apk"
+                                              },
+                                  channel: "preview"
+                              },
+                  "production":  {
+                                     "autoIncrement":  true,
+                                     "env":  {
+                                                 "EXPO_PUBLIC_API_URL":  "https://cashflow-api-nine.vercel.app",
+                                                 "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID":  "103185265888-iumdb5kqkhoos33loocthsrkhv9hueno.apps.googleusercontent.com"
+                                             },
+                                     "android":  {
+                                                     "buildType":  "apk"
+                                                 },
+                                     channel: "production"
+                                 }
+              },
+    "submit":  {
+                   "production":  {
+
+                                  }
+               }
 }
