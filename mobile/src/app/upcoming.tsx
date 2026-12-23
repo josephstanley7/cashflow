@@ -269,22 +269,6 @@ export default function UpcomingScreen() {
                     ? `Due ${due} · Needs check-in`
                     : `Renews ${due} · Monthly`}
               </Text>
-              <View style={styles.rowActions}>
-                <PressScale
-                  onPress={() => openEditCommitment(item)}
-                  accessibilityLabel={`Edit ${item.title}`}
-                  style={[styles.iconActionBtn, { backgroundColor: colors.soft }]}
-                >
-                  <MaterialIcons name="edit" size={14} color={colors.inkMuted} />
-                </PressScale>
-                <PressScale
-                  onPress={() => confirmDeleteCommitment(item)}
-                  accessibilityLabel={`Delete ${item.title}`}
-                  style={[styles.iconActionBtn, { backgroundColor: colors.expenseSoft }]}
-                >
-                  <MaterialIcons name="delete-outline" size={14} color={colors.expense} />
-                </PressScale>
-              </View>
             </View>
             <View style={{ alignItems: 'flex-end', gap: 6 }}>
               <Text style={[styles.amount, { color: colors.info }]}>{formatGHS(item.amountPesewas)}</Text>
@@ -306,6 +290,22 @@ export default function UpcomingScreen() {
                   </Text>
                 </View>
               )}
+            </View>
+            <View style={styles.rowActions}>
+              <PressScale
+                onPress={() => openEditCommitment(item)}
+                accessibilityLabel={`Edit ${item.title}`}
+                style={[styles.iconActionBtn, { backgroundColor: colors.soft }]}
+              >
+                <MaterialIcons name="edit" size={14} color={colors.inkMuted} />
+              </PressScale>
+              <PressScale
+                onPress={() => confirmDeleteCommitment(item)}
+                accessibilityLabel={`Delete ${item.title}`}
+                style={[styles.iconActionBtn, { backgroundColor: colors.expenseSoft }]}
+              >
+                <MaterialIcons name="delete-outline" size={14} color={colors.expense} />
+              </PressScale>
             </View>
           </View>
           {idx < total - 1 ? <View style={[styles.divider, { backgroundColor: colors.divider }]} /> : null}
@@ -371,22 +371,6 @@ export default function UpcomingScreen() {
             <Text style={[styles.rowSub, { color: isDue ? colors.expense : colors.inkMuted }]}>
               {isDebt ? 'Flexible repayment' : `Due ${due} · ${item.recurrence}`}
             </Text>
-            <View style={styles.rowActions}>
-              <PressScale
-                onPress={() => openEditCommitment(item)}
-                accessibilityLabel={`Edit ${item.title}`}
-                style={[styles.iconActionBtn, { backgroundColor: colors.soft }]}
-              >
-                <MaterialIcons name="edit" size={14} color={colors.inkMuted} />
-              </PressScale>
-              <PressScale
-                onPress={() => confirmDeleteCommitment(item)}
-                accessibilityLabel={`Delete ${item.title}`}
-                style={[styles.iconActionBtn, { backgroundColor: colors.expenseSoft }]}
-              >
-                <MaterialIcons name="delete-outline" size={14} color={colors.expense} />
-              </PressScale>
-            </View>
           </View>
           <View style={{ alignItems: 'flex-end', gap: 6 }}>
             <Text style={[styles.amount, { color: accent }]}>{formatGHS(item.amountPesewas)}</Text>
@@ -408,6 +392,22 @@ export default function UpcomingScreen() {
                 </Text>
               </View>
             )}
+          </View>
+          <View style={styles.rowActions}>
+            <PressScale
+              onPress={() => openEditCommitment(item)}
+              accessibilityLabel={`Edit ${item.title}`}
+              style={[styles.iconActionBtn, { backgroundColor: colors.soft }]}
+            >
+              <MaterialIcons name="edit" size={14} color={colors.inkMuted} />
+            </PressScale>
+            <PressScale
+              onPress={() => confirmDeleteCommitment(item)}
+              accessibilityLabel={`Delete ${item.title}`}
+              style={[styles.iconActionBtn, { backgroundColor: colors.expenseSoft }]}
+            >
+              <MaterialIcons name="delete-outline" size={14} color={colors.expense} />
+            </PressScale>
           </View>
         </View>
         {idx < total - 1 ? <View style={[styles.divider, { backgroundColor: colors.divider }]} /> : null}
@@ -666,7 +666,7 @@ const styles = StyleSheet.create({
   iconBox: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   rowTitle: { fontFamily: fonts.semiBold, fontSize: 15 },
   rowSub: { fontFamily: fonts.regular, fontSize: 12, marginTop: 2 },
-  rowActions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  rowActions: { flexDirection: 'column', alignItems: 'center', gap: 6 },
   iconActionBtn: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   amount: { fontFamily: fonts.bold, fontSize: 15, fontVariant: ['tabular-nums'] },
   confirmChip: { height: 26, paddingHorizontal: 10, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
