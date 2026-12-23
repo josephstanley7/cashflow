@@ -5,7 +5,7 @@ import { ThemeWipeOverlay, ToastProvider } from '@/components/ui/MotionPrimitive
 import { palettes, type ThemeColors, type ThemeMode, type ThemePreference } from '@/theme/tokens';
 import { api, ApiError, type SummaryResponse, type UserProfile } from './api';
 import { clearAppLock, getAppLockRecord } from './app-lock';
-import { clearCache, loadCachedSummary, saveCachedSummary } from './cache';
+import { clearCache, loadCachedSummary, saveCachedSummary, syncCategoriesWithServer } from './cache';
 import { clearReminders, getReminderPreference, syncReminders } from './reminders';
 
 const TOKEN_KEY = 'cashflow_session_token';
@@ -114,6 +114,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (uid) await saveCachedSummary(uid, sum);
       if (generation !== sessionGeneration.current) return null;
       if (uid) {
+        void syncCategoriesWithServer(
+          uid,
+          () => api.getCategories(activeToken),
+          (kind, items) => api.saveCategories(activeToken, kind, items)
+        );
         const preference = await getReminderPreference(uid);
         if (generation !== sessionGeneration.current) return null;
         await syncReminders(uid, sum.pendingCommitments, preference).catch(() => {});

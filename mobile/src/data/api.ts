@@ -320,4 +320,20 @@ export const api = {
     ),
 
   exportLedger: (token: string) => request<Record<string, unknown>>('/api/export', {}, token, 30000),
+
+  getCategories: (token: string) =>
+    request<{
+      expense: { name: string; archived: boolean; isDefault: boolean; isSubscription?: boolean }[];
+      income: { name: string; archived: boolean; isDefault: boolean }[];
+    }>('/api/categories', {}, token),
+
+  saveCategories: (
+    token: string,
+    kind: 'expense' | 'income',
+    items: { name: string; archived: boolean; isDefault: boolean; isSubscription?: boolean }[]
+  ) =>
+    request<{
+      kind: 'expense' | 'income';
+      items: { name: string; archived: boolean; isDefault: boolean; isSubscription?: boolean }[];
+    }>(`/api/categories/${kind}`, { method: 'PUT', body: JSON.stringify({ items }) }, token),
 };

@@ -350,6 +350,9 @@ export default function OnboardingScreen() {
     if (!trimmed) return;
     await addCustomCategory(kind, trimmed, false, user?.id);
     const refreshed = await getCategories(kind, user?.id);
+    if (token) {
+      void api.saveCategories(token, kind, refreshed).catch(() => {});
+    }
     if (kind === 'expense') {
       setExpenseCategories(refreshed.filter((c) => !c.archived));
       setNewExpenseCat('');
@@ -365,6 +368,9 @@ export default function OnboardingScreen() {
     const all = await getCategories(kind, user?.id);
     const updatedList = all.filter((c) => c.name.toLowerCase() !== name.toLowerCase());
     await saveCategories(kind, updatedList, user?.id);
+    if (token) {
+      void api.saveCategories(token, kind, updatedList).catch(() => {});
+    }
     if (kind === 'expense') {
       setExpenseCategories(updatedList.filter((c) => !c.archived));
     } else {

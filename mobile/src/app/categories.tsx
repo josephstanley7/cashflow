@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ModalHeader, PressScale, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { api } from '@/data/api';
 import { getCategories, saveCategories, type CategoryItem } from '@/data/cache';
 import { useSession } from '@/data/session';
 import { fonts } from '@/theme/tokens';
@@ -11,7 +12,7 @@ import { fonts } from '@/theme/tokens';
 export default function ManageCategoriesScreen() {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const { colors, user } = useSession();
+  const { colors, user, token } = useSession();
 
   const [kind, setKind] = useState<'expense' | 'income'>('expense');
   const [items, setItems] = useState<CategoryItem[]>([]);
@@ -25,6 +26,9 @@ export default function ManageCategoriesScreen() {
   async function persist(next: CategoryItem[]) {
     setItems(next);
     await saveCategories(kind, next, user?.id);
+    if (token) {
+      void api.saveCategories(token, kind, next).catch(() => {});
+    }
   }
 
   async function handleAdd() {

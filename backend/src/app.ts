@@ -631,6 +631,100 @@ export function createApp() {
     return c.json({ dismissed: true, id });
   });
 
+  // --- Categories ---
+  app.get('/api/categories', async (c) => {
+    const userId = c.get('userId');
+    const res = await pool.query<{
+      kind: 'expense' | 'income';
+      name: string;
+      archived: boolean;
+      is_default: boolean;
+      is_subscription: boolean;
+    }>(
+      `select kind, name, archived, is_default, is_subscription
+       from public.user_categories
+       where user_id = $1
+       order by sort_order asc, name asc`,
+      [userId]
+    );
+    const expense: { name: string; archived: boolean; isDefault: boolean; isSubscription?: boolean }[] = [];
+    const income: { name: string; archived: boolean; isDefault: boolean }[] = [];
+    for (const row of res.rows) {
+      if (row.kind === 'expense') {
+        expense.push({
+          name: row.name,
+          archived: row.archived,
+          isDefault: row.is_default,
+          isSubscription: row.is_subscription,
+        });
+      } else {
+        income.push({
+          name: row.name,
+          archived: row.archived,
+          isDefault: row.is_default,
+        });
+      }
+    }
+    return c.json({ expense, income });
+  });
+
+  app.put('/api/categories/:kind', async (c) => {
+    const userId = c.get('userId');
+    const kind = c.req.param('kind');
+    if (kind !== 'expense' && kind !== 'income') {
+      return c.json({ error: 'invalid_category_kind' }, 400);
+    }
+    const body = await readJsonObject<{ items?: unknown }>(c);
+    if (!Array.isArray(body.items) || body.items.length > 200) {
+      return c.json({ error: 'invalid_categories_payload' }, 400);
+    }
+
+    const seen = new Set<string>();
+    const cleaned: { name: string; archived: boolean; isDefault: boolean; isSubscription: boolean; sortOrder: number }[] = [];
+    for (let i = 0; i < body.items.length; i += 1) {
+      const raw = body.items[i] as Record<string, unknown> | null;
+      if (!raw || typeof raw.name !== 'string') continue;
+      const name = raw.name.trim().slice(0, 80);
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleaned.push({
+        name,
+        archived: Boolean(raw.archived),
+        isDefault: Boolean(raw.isDefault),
+        isSubscription: kind === 'expense' ? Boolean(raw.isSubscription) : false,
+        sortOrder: cleaned.length,
+      });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('begin');
+      await client.query(`delete from public.user_categories where user_id = $1 and kind = $2`, [userId, kind]);
+      for (const item of cleaned) {
+        await client.query(
+          `insert into public.user_categories(user_id, kind, name, archived, is_default, is_subscription, sort_order)
+           values ($1, $2, $3, $4, $5, $6, $7)`,
+          [userId, kind, item.name, item.archived, item.isDefault, item.isSubscription, item.sortOrder]
+        );
+      }
+      await client.query('commit');
+    } catch (err) {
+      await client.query('rollback').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    return c.json({
+      kind,
+      items: cleaned.map(({ name, archived, isDefault, isSubscription }) =>
+        kind === 'expense' ? { name, archived, isDefault, isSubscription } : { name, archived, isDefault }
+      ),
+    });
+  });
+
   // --- Imports ---
   app.post('/api/imports/approve', bodyLimit({
     maxSize: 512_000,

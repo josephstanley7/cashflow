@@ -47,7 +47,7 @@ export async function loadCachedSummary(
 
 export async function clearCache(): Promise<void> {
   const db = await getDb();
-  await db.runAsync(`delete from kv_cache`);
+  await db.runAsync(`delete from kv_cache where key like 'summary:%'`);
 }
 
 export interface CategoryItem {
@@ -150,6 +150,30 @@ export async function addCustomCategory(
 
 export async function ensureSubscriptionCategory(name: string, userId?: string): Promise<void> {
   await addCustomCategory('expense', name, true, userId);
+}
+
+export async function syncCategoriesWithServer(
+  userId: string,
+  fetchRemote: () => Promise<{ expense: CategoryItem[]; income: CategoryItem[] }>,
+  pushRemote: (kind: 'expense' | 'income', items: CategoryItem[]) => Promise<unknown>
+): Promise<void> {
+  try {
+    const remote = await fetchRemote();
+    const kinds: ('expense' | 'income')[] = ['expense', 'income'];
+    for (const kind of kinds) {
+      const remoteList = remote[kind];
+      if (Array.isArray(remoteList) && remoteList.length > 0) {
+        await saveCategories(kind, remoteList, userId);
+      } else {
+        const localList = await getCategories(kind, userId);
+        if (localList.length > 0) {
+          await pushRemote(kind, localList);
+        }
+      }
+    }
+  } catch {
+    // Offline or backend not yet deployed; keep local cache intact.
+  }
 }
 
 export interface CategoryBudget {
