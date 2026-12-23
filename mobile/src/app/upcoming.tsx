@@ -219,16 +219,24 @@ export default function UpcomingScreen() {
             </View>
             <View style={{ alignItems: 'flex-end', gap: 6 }}>
               <Text style={[styles.amount, { color: colors.info }]}>{formatGHS(item.amountPesewas)}</Text>
-              <PressScale
-                disabled={Boolean(busyId || subBusyAction)}
-                onPress={() => setActiveSubPrompt(item)}
-                haptic
-                style={[styles.confirmChip, { backgroundColor: colors.infoSoft }]}
-              >
-                <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: colors.info }}>
-                  {isDue ? 'Confirm' : 'Review'}
-                </Text>
-              </PressScale>
+              {isDue ? (
+                <PressScale
+                  disabled={Boolean(busyId || subBusyAction)}
+                  onPress={() => setActiveSubPrompt(item)}
+                  haptic
+                  style={[styles.confirmChip, { backgroundColor: colors.infoSoft }]}
+                >
+                  <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: colors.info }}>
+                    Confirm
+                  </Text>
+                </PressScale>
+              ) : (
+                <View style={[styles.confirmChip, { backgroundColor: colors.soft }]}>
+                  <Text style={{ fontFamily: fonts.semiBold, fontSize: 11, color: colors.inkMuted }}>
+                    Later
+                  </Text>
+                </View>
+              )}
             </View>
           </View>
           {idx < total - 1 ? <View style={[styles.divider, { backgroundColor: colors.divider }]} /> : null}
@@ -297,16 +305,24 @@ export default function UpcomingScreen() {
           </View>
           <View style={{ alignItems: 'flex-end', gap: 6 }}>
             <Text style={[styles.amount, { color: accent }]}>{formatGHS(item.amountPesewas)}</Text>
-            <PressScale
-              disabled={Boolean(busyId || subBusyAction) || !defaultAccountId}
-              onPress={() => setConfirmItemTarget(item)}
-              haptic
-              style={[styles.confirmChip, { backgroundColor: bg }]}
-            >
-              <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: accent }}>
-                {busyId === item.id ? 'Posting...' : 'Mark paid'}
-              </Text>
-            </PressScale>
+            {isDue || isDebt ? (
+              <PressScale
+                disabled={Boolean(busyId || subBusyAction) || !defaultAccountId}
+                onPress={() => setConfirmItemTarget(item)}
+                haptic
+                style={[styles.confirmChip, { backgroundColor: bg }]}
+              >
+                <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: accent }}>
+                  {busyId === item.id ? 'Posting...' : 'Mark paid'}
+                </Text>
+              </PressScale>
+            ) : (
+              <View style={[styles.confirmChip, { backgroundColor: colors.soft }]}>
+                <Text style={{ fontFamily: fonts.semiBold, fontSize: 11, color: colors.inkMuted }}>
+                  Later
+                </Text>
+              </View>
+            )}
           </View>
         </View>
         {idx < total - 1 ? <View style={[styles.divider, { backgroundColor: colors.divider }]} /> : null}

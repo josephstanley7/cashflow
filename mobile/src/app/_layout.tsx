@@ -15,6 +15,7 @@ import { ActivityIndicator, Button, DevSettings, Text, View } from 'react-native
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppLockScreen } from '@/components/ui/AppLockScreen';
 import { GuidedTourOverlay } from '@/components/ui/GuidedTourOverlay';
+import { UpdateNotice } from '@/components/ui/UpdateNotice';
 import { SessionProvider, useSession } from '@/data/session';
 
 import { BrandSplash, SPLASH_BACKGROUND } from '@/components/splash/BrandSplash';
@@ -158,6 +159,7 @@ function Startup({ fontsReady, retry }: { fontsReady: boolean; retry: () => void
         )}
       </View>
       {ready && token && user && !isLocked && !visible && tourActive ? <GuidedTourOverlay /> : null}
+      {ready && !isLocked && !visible ? <UpdateNotice /> : null}
       {ready && token && user && isLocked ? (
         <AppLockScreen
           userId={user.id}

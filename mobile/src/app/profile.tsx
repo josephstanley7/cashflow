@@ -49,9 +49,10 @@ export default function ProfileScreen() {
   const { showToast } = useToast();
   const themeSwitchRef = useRef<React.ComponentRef<typeof View>>(null);
   const [remindersEnabled, setRemindersEnabled] = useState(false);
+  const [reminderHour, setReminderHour] = useState(9);
   const [reminderBusy, setReminderBusy] = useState(false);
   const [reminderPermissionDenied, setReminderPermissionDenied] = useState(false);
-  const [reminderStatus, setReminderStatus] = useState('Remind me at 9:00 on the due date');
+  const [reminderStatus, setReminderStatus] = useState('Remind me at 9:00 AM on the due date');
   const activeUserRef = useRef<string | undefined>(undefined);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteReason, setDeleteReason] = useState<string>('');
@@ -77,6 +78,7 @@ export default function ProfileScreen() {
       const [preference, granted] = await Promise.all([getReminderPreference(uid), getReminderPermission()]);
       if (activeUserRef.current !== uid) return;
       const active = preference.enabled && granted;
+      setReminderHour(preference.hour);
       setRemindersEnabled(active);
       setReminderPermissionDenied(preference.enabled && !granted);
       if (preference.enabled && !granted) {
@@ -123,6 +125,30 @@ export default function ProfileScreen() {
   }, []);
 
   if (ready && !token) return <Redirect href="/onboarding" />;
+
+  async function changeReminderHour(nextHour: number) {
+    if (!user || reminderBusy) return;
+    const clamped = ((nextHour % 24) + 24) % 24;
+    setReminderHour(clamped);
+    setReminderBusy(true);
+    try {
+      const preference = { enabled: remindersEnabled, hour: clamped };
+      await saveReminderPreference(user.id, preference);
+      if (remindersEnabled) {
+        const commitments = summary?.pendingCommitments ?? [];
+        const result = await syncReminders(user.id, commitments, preference);
+        setReminderStatus(
+          result.scheduledCount > 0
+            ? `${result.scheduledCount} ${result.scheduledCount === 1 ? 'reminder' : 'reminders'} scheduled for ${clamped}:00.`
+            : `Reminders on for ${clamped}:00 on each upcoming due date.`
+        );
+      }
+    } catch {
+      setReminderStatus('Could not update reminder time.');
+    } finally {
+      setReminderBusy(false);
+    }
+  }
 
   async function changeReminders(enabled: boolean) {
     if (!user || reminderBusy) return;
@@ -373,6 +399,45 @@ export default function ProfileScreen() {
                 />
               </View>
             </View>
+            {remindersEnabled ? (
+              <>
+                <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+                <View style={styles.row}>
+                  <View style={styles.rowLeft}>
+                    <View style={[styles.iconBox, { backgroundColor: colors.soft }]}>
+                      <MaterialIcons name="schedule" size={18} color={colors.ink} />
+                    </View>
+                    <View>
+                      <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.ink }}>Reminder time</Text>
+                      <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>
+                        Daily check-in hour
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <PressScale
+                      disabled={reminderBusy}
+                      onPress={() => void changeReminderHour(reminderHour - 1)}
+                      accessibilityLabel="Earlier hour"
+                      style={[styles.hourBtn, { backgroundColor: colors.soft, borderColor: colors.border }]}
+                    >
+                      <MaterialIcons name="remove" size={16} color={colors.ink} />
+                    </PressScale>
+                    <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: colors.ink, minWidth: 54, textAlign: 'center', fontVariant: ['tabular-nums'] }}>
+                      {String(reminderHour).padStart(2, '0')}:00
+                    </Text>
+                    <PressScale
+                      disabled={reminderBusy}
+                      onPress={() => void changeReminderHour(reminderHour + 1)}
+                      accessibilityLabel="Later hour"
+                      style={[styles.hourBtn, { backgroundColor: colors.soft, borderColor: colors.border }]}
+                    >
+                      <MaterialIcons name="add" size={16} color={colors.ink} />
+                    </PressScale>
+                  </View>
+                </View>
+              </>
+            ) : null}
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
             <PressScale onPress={() => router.push('/categories' as never)} style={styles.row}>
               <View style={styles.rowLeft}>
@@ -735,6 +800,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   themePillText: { fontFamily: fonts.semiBold, fontSize: 13 },
+  hourBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(6, 43, 35, 0.55)', justifyContent: 'center', padding: 20 },
   modalSheet: { borderRadius: 22, borderWidth: 1, padding: 20, maxHeight: '88%' },
   reasonRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, borderWidth: 1.5, minHeight: 48 },

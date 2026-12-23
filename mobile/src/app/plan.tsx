@@ -167,6 +167,17 @@ export default function PlanCommitmentScreen() {
 
     setLoading(true);
     try {
+      if (kind === 'debt' && debtDirection === 'owed_to_me' && resolvedSubAccountId) {
+        await api.postTransaction(token, {
+          requestId: newRequestId(),
+          kind: 'expense',
+          amountPesewas: amt,
+          accountId: resolvedSubAccountId,
+          category: 'Loan given',
+          note: counterparty.trim() ? `Loaned to ${counterparty.trim()}` : 'Loan given',
+          financialDate: new Date().toISOString().slice(0, 10),
+        });
+      }
       await api.createCommitment(token, {
         requestId: newRequestId(),
         kind: kind === 'debt' && debtDirection === 'owed_to_me' ? 'expected_income' : kind,
@@ -431,18 +442,53 @@ export default function PlanCommitmentScreen() {
               ) : null}
             </>
           ) : kind === 'debt' ? (
-            <View style={styles.groupRow}>
-              <Text style={[styles.label, { color: colors.inkSubtle }]}>
-                {debtDirection === 'i_owe' ? 'Who do you owe?' : 'Who owes you?'}
-              </Text>
-              <TextInput
-                value={counterparty}
-                onChangeText={setCounterparty}
-                placeholder="e.g. Ama"
-                placeholderTextColor={colors.inkSubtle}
-                style={[styles.input, { color: colors.ink }]}
-              />
-            </View>
+            <>
+              <View style={styles.groupRow}>
+                <Text style={[styles.label, { color: colors.inkSubtle }]}>
+                  {debtDirection === 'i_owe' ? 'Who do you owe?' : 'Who owes you?'}
+                </Text>
+                <TextInput
+                  value={counterparty}
+                  onChangeText={setCounterparty}
+                  placeholder="e.g. Ama"
+                  placeholderTextColor={colors.inkSubtle}
+                  style={[styles.input, { color: colors.ink }]}
+                />
+              </View>
+              {debtDirection === 'owed_to_me' && (summary?.accounts.length ?? 0) > 0 ? (
+                <>
+                  <View style={{ height: 1, backgroundColor: colors.divider }} />
+                  <View style={[styles.groupRow, { gap: 8 }]}>
+                    <Text style={[styles.label, { color: colors.inkSubtle }]}>Loaned from account</Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      {accounts.map((acc) => {
+                        const active = resolvedSubAccountId === acc.id;
+                        return (
+                          <PressScale
+                            key={acc.id}
+                            onPress={() => setSubAccountId(acc.id)}
+                            style={[
+                              styles.catChip,
+                              {
+                                backgroundColor: active ? colors.debt : colors.soft,
+                                borderColor: active ? colors.debt : colors.border,
+                              },
+                            ]}
+                          >
+                            <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: active ? '#FFFFFF' : colors.ink }}>
+                              {acc.name}
+                            </Text>
+                          </PressScale>
+                        );
+                      })}
+                    </View>
+                    <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>
+                      Deducts {previewAmtPesewas > 0 ? formatGHS(previewAmtPesewas) : 'the principal'} from this account now. When repaid, you choose which account receives it.
+                    </Text>
+                  </View>
+                </>
+              ) : null}
+            </>
           ) : (
             <>
               <View style={[styles.groupRow, { gap: 10 }]}>
