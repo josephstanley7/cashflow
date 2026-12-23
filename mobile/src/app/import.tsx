@@ -72,7 +72,7 @@ export default function ImportReviewScreen() {
         throw new Error('Choose a file under 1 MB.');
       }
       const text = await file.text();
-      if (text.length > MAX_FILE_BYTES) throw new Error('Choose a file under 1 MB.');
+      if (new TextEncoder().encode(text).length > MAX_FILE_BYTES) throw new Error('Choose a file under 1 MB.');
       const parsed = parseStatementCsv(text);
       const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text);
       setStatement({ ...parsed, digest });
@@ -152,7 +152,7 @@ export default function ImportReviewScreen() {
           <Text style={{ fontFamily: fonts.semiBold, color: colors.ink }}>
             Select the rows to post to {account?.name}. Leave transfers between your own accounts unchecked.
           </Text>
-          {statement.errors.map((error) => <Text key={error} style={{ color: colors.expense }}>{error}</Text>)}
+          {statement.errors.map((error, idx) => <Text key={`${idx}-${error}`} style={{ color: colors.expense }}>{error}</Text>)}
           {statement.rows.map((row) => {
             const checked = selected.includes(row.row);
             const beforeOpening = account?.openingDate && row.financialDate <= account.openingDate;

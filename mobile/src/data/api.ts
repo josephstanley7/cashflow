@@ -6,6 +6,11 @@ function resolveApiBaseUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL.replace(/\/$/, '');
   }
+  if (!__DEV__) {
+    console.error(
+      'EXPO_PUBLIC_API_URL is not set in a non-dev build; falling back to local URL which will not work on physical devices.'
+    );
+  }
   const hostUri = Constants.expoConfig?.hostUri;
   if (hostUri && Platform.OS !== 'web') {
     const host = hostUri.split(':')[0];
@@ -42,7 +47,7 @@ export interface AccountItem {
 
 export interface CommitmentItem {
   id: string;
-  kind: 'bill' | 'debt' | 'expected_income';
+  kind: 'bill' | 'debt' | 'expected_income' | 'subscription';
   title: string;
   counterparty: string | null;
   amountPesewas: number;
@@ -51,6 +56,7 @@ export interface CommitmentItem {
   dueDate: string;
   recurrence: 'once' | 'monthly' | 'termly' | 'flexible';
   defaultAccountId: string | null;
+  snoozedUntil?: string | null;
   status: 'pending' | 'paid' | 'received' | 'dismissed';
 }
 
@@ -82,19 +88,35 @@ export interface SummaryResponse {
   recentTransactions: LedgerTransaction[];
 }
 
-async function request<T>(path: string, init: RequestInit = {}, token?: string | null): Promise<T> {
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  token?: string | null,
+  timeoutMs = 15000
+): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
   if (token) headers.set('authorization', `Bearer ${token}`);
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4500);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, signal: controller.signal });
     const text = await res.text();
-    const data = text ? JSON.parse(text) : {};
+    let data: unknown = {};
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new ApiError('request_failed', res.status);
+      }
+    }
     if (!res.ok) {
-      throw new ApiError(data.error || 'request_failed', res.status);
+      const errorCode =
+        data && typeof data === 'object' && 'error' in data && typeof (data as { error?: unknown }).error === 'string' && (data as { error: string }).error
+          ? (data as { error: string }).error
+          : 'request_failed';
+      throw new ApiError(errorCode, res.status);
     }
     return data as T;
   } finally {
@@ -110,7 +132,12 @@ export const api = {
     request<{ token: string; user: UserProfile }>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
 
   googleSignIn: (idToken: string) =>
-    request<{ token: string; user: UserProfile }>('/auth/google', { method: 'POST', body: JSON.stringify({ idToken }) }),
+    request<{ token: string; user: UserProfile }>(
+      '/auth/google',
+      { method: 'POST', body: JSON.stringify({ idToken }) },
+      undefined,
+      30000
+    ),
 
   requestPasswordRecovery: (email: string) =>
     request<{ accepted: boolean; message: string }>('/auth/recovery/request', { method: 'POST', body: JSON.stringify({ email }) }),
@@ -156,7 +183,7 @@ export const api = {
         note: string | null;
         source: string;
       }[];
-    }>(`/api/accounts/${id}`, {}, token),
+    }>(`/api/accounts/${encodeURIComponent(id)}`, {}, token),
 
   reconcileAccount: (
     token: string,
@@ -164,7 +191,7 @@ export const api = {
     body: { requestId: string; observedPesewas: number; reason?: string }
   ) =>
     request<{ id: string; replayed: boolean }>(
-      `/api/accounts/${id}/reconcile`,
+      `/api/accounts/${encodeURIComponent(id)}/reconcile`,
       { method: 'POST', body: JSON.stringify(body) },
       token
     ),
@@ -196,7 +223,7 @@ export const api = {
     ),
 
   getTransaction: (token: string, id: string) =>
-    request<{ transaction: LedgerTransaction }>(`/api/transactions/${id}`, {}, token),
+    request<{ transaction: LedgerTransaction }>(`/api/transactions/${encodeURIComponent(id)}`, {}, token),
 
   updateTransaction: (
     token: string,
@@ -211,13 +238,20 @@ export const api = {
     }
   ) =>
     request<{ id: string; updated: boolean }>(
-      `/api/transactions/${id}`,
+      `/api/transactions/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify(body) },
       token
     ),
 
   deleteTransaction: (token: string, id: string) =>
-    request<{ id: string; deleted: boolean }>(`/api/transactions/${id}`, { method: 'DELETE' }, token),
+    request<{ id: string; deleted: boolean }>(`/api/transactions/${encodeURIComponent(id)}`, { method: 'DELETE' }, token),
+
+  reverseTransaction: (token: string, id: string, body: { requestId: string; reopenCommitment?: boolean }) =>
+    request<{ id: string; replayed: boolean }>(
+      `/api/transactions/${encodeURIComponent(id)}/reverse`,
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
 
   getCommitments: (token: string) => request<{ commitments: CommitmentItem[] }>('/api/commitments', {}, token),
 
@@ -225,7 +259,7 @@ export const api = {
     token: string,
     body: {
       requestId: string;
-      kind: 'bill' | 'debt' | 'expected_income';
+      kind: 'bill' | 'debt' | 'expected_income' | 'subscription';
       title: string;
       counterparty?: string | null;
       amountPesewas: number;
@@ -248,13 +282,27 @@ export const api = {
     body: { requestId: string; accountId: string; actualPesewas?: number }
   ) =>
     request<{ id: string; replayed: boolean }>(
-      `/api/commitments/${id}/confirm`,
+      `/api/commitments/${encodeURIComponent(id)}/confirm`,
+      { method: 'POST', body: JSON.stringify(body) },
+      token
+    ),
+
+  snoozeCommitment: (token: string, id: string, days = 1) =>
+    request<{ id: string; snoozedUntil: string }>(
+      `/api/commitments/${encodeURIComponent(id)}/snooze`,
+      { method: 'POST', body: JSON.stringify({ days }) },
+      token
+    ),
+
+  markCommitmentUnpaid: (token: string, id: string, body: { requestId: string }) =>
+    request<{ id: string; replayed: boolean }>(
+      `/api/commitments/${encodeURIComponent(id)}/unpaid`,
       { method: 'POST', body: JSON.stringify(body) },
       token
     ),
 
   dismissCommitment: (token: string, id: string) =>
-    request<{ dismissed: boolean }>(`/api/commitments/${id}/dismiss`, { method: 'POST' }, token),
+    request<{ dismissed: boolean }>(`/api/commitments/${encodeURIComponent(id)}/dismiss`, { method: 'POST' }, token),
 
   approveStatement: (
     token: string,
@@ -267,8 +315,9 @@ export const api = {
     request<{ outcomes: { row: number; status: ImportStatus }[] }>(
       '/api/imports/approve',
       { method: 'POST', body: JSON.stringify(body) },
-      token
+      token,
+      30000
     ),
 
-  exportLedger: (token: string) => request<Record<string, unknown>>('/api/export', {}, token),
+  exportLedger: (token: string) => request<Record<string, unknown>>('/api/export', {}, token, 30000),
 };

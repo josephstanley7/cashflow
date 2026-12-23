@@ -1,18 +1,39 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
-import React, { useMemo, useRef, useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, withTiming } from 'react-native-reanimated';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  useAnimatedStyle,
+  useReducedMotion,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import ConfettiCannon from 'react-native-confetti-cannon';
+import Svg, { Path } from 'react-native-svg';
 import { CalendarDateField } from '@/components/ui/CalendarDateField';
+import { PinSetupModal } from '@/components/ui/AppLockScreen';
 import { ModalHeader, PressScale, PrimaryButton, SecondaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { AnimatedCheckmark } from '@/components/ui/MotionPrimitives';
+import { WelcomeHeroIllustration } from '@/components/ui/WelcomeHeroIllustration';
 import { api, ApiError } from '@/data/api';
+import { clearAppLock, getBiometricSupport, type BiometricSupport } from '@/data/app-lock';
+import {
+  addCustomCategory,
+  getCategories,
+  saveCategories,
+  saveOnboardingCheckpoint,
+  type CategoryItem,
+  type OnboardingCheckpoint,
+} from '@/data/cache';
 import { getGoogleIdToken } from '@/data/google-auth';
 import { useSession } from '@/data/session';
-import { fonts, formatGHS, newRequestId } from '@/theme/tokens';
+import { fonts, formatGHS, newRequestId, type ThemePreference } from '@/theme/tokens';
 
-type Step = 'welcome' | 'goal' | 'pick-accounts' | 'auth' | 'wizard' | 'more' | 'single-add';
+type Step = 'welcome' | 'goal' | 'pick-accounts' | 'auth' | 'wizard' | 'categories' | 'more' | 'single-add';
 type AccountKind = 'momo' | 'bank' | 'cash' | 'susu' | 'other';
 type StandardAccountKind = 'momo' | 'bank' | 'cash';
 
@@ -55,6 +76,13 @@ function friendlyAccountError(code: string): string {
   }
 }
 
+const THEME_CYCLE: ThemePreference[] = ['system', 'light', 'dark'];
+const THEME_META: Record<ThemePreference, { label: string; icon: keyof typeof MaterialIcons.glyphMap }> = {
+  system: { label: 'Auto', icon: 'brightness-auto' },
+  light: { label: 'Light', icon: 'light-mode' },
+  dark: { label: 'Dark', icon: 'dark-mode' },
+};
+
 function ProgressHeader({ progress, onBack }: { progress: number; onBack: () => void }) {
   const { colors } = useSession();
   const reduced = useReducedMotion();
@@ -75,35 +103,202 @@ function ProgressHeader({ progress, onBack }: { progress: number; onBack: () => 
       <View style={[styles.progTrack, { backgroundColor: colors.soft }]}>
         <Animated.View style={[styles.progFill, { backgroundColor: colors.strong }, barStyle]} />
       </View>
-      <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: colors.inkMuted, width: 34, textAlign: 'right' }}>
-        {Math.round(progress * 100)}%
-      </Text>
+      <View style={[styles.progBadge, { backgroundColor: colors.soft }]}>
+        <Text style={{ fontFamily: fonts.bold, fontSize: 12, color: colors.inkMuted, fontVariant: ['tabular-nums'] }}>
+          {Math.round(progress * 100)}%
+        </Text>
+      </View>
     </View>
+  );
+}
+
+function FormField({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  inputRef,
+  onSubmitEditing,
+  returnKeyType = 'next',
+  keyboardType,
+  autoCapitalize,
+  autoComplete,
+  textContentType,
+  secureTextEntry,
+  maxLength,
+  rightSlot,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (text: string) => void;
+  placeholder?: string;
+  inputRef?: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
+  onSubmitEditing?: () => void;
+  returnKeyType?: 'done' | 'next' | 'go' | 'send';
+  keyboardType?: 'default' | 'email-address' | 'decimal-pad';
+  autoCapitalize?: 'none' | 'sentences' | 'words';
+  autoComplete?: 'name' | 'email' | 'password' | 'new-password' | 'off';
+  textContentType?: 'name' | 'emailAddress' | 'password' | 'newPassword' | 'none';
+  secureTextEntry?: boolean;
+  maxLength?: number;
+  rightSlot?: React.ReactNode;
+}) {
+  const { colors } = useSession();
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <SurfaceCard
+      style={{
+        ...styles.fieldBox,
+        borderColor: focused ? colors.strong : colors.border,
+        borderWidth: focused ? 1.5 : 1,
+      }}
+    >
+      <Text style={[styles.fieldLabel, { color: focused ? colors.strong : colors.inkSubtle }]}>{label}</Text>
+      <View style={styles.fieldInputRow}>
+        <TextInput
+          ref={inputRef}
+          value={value}
+          onChangeText={onChangeText}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onSubmitEditing={onSubmitEditing}
+          returnKeyType={returnKeyType}
+          keyboardType={keyboardType}
+          autoCapitalize={autoCapitalize}
+          autoComplete={autoComplete}
+          textContentType={textContentType}
+          secureTextEntry={secureTextEntry}
+          maxLength={maxLength}
+          placeholder={placeholder}
+          placeholderTextColor={colors.inkSubtle}
+          accessibilityLabel={label}
+          style={[styles.input, { color: colors.ink, flex: 1 }]}
+        />
+        {rightSlot}
+      </View>
+    </SurfaceCard>
+  );
+}
+
+function AmountField({
+  label,
+  value,
+  onChangeText,
+  inputRef,
+  onSubmitEditing,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (text: string) => void;
+  inputRef?: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
+  onSubmitEditing?: () => void;
+}) {
+  const { colors } = useSession();
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <SurfaceCard
+      style={{
+        ...styles.fieldBox,
+        borderColor: focused ? colors.strong : colors.border,
+        borderWidth: focused ? 1.5 : 1,
+      }}
+    >
+      <Text style={[styles.fieldLabel, { color: focused ? colors.strong : colors.inkMuted }]}>{label}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+        <Text style={{ fontFamily: fonts.bold, fontSize: 20, color: colors.inkMuted }}>GH₵</Text>
+        <TextInput
+          ref={inputRef}
+          value={value}
+          onChangeText={onChangeText}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onSubmitEditing={onSubmitEditing}
+          returnKeyType="done"
+          keyboardType="decimal-pad"
+          placeholder="0.00"
+          placeholderTextColor={colors.inkSubtle}
+          accessibilityLabel={label}
+          style={[styles.amountInput, { color: colors.ink, flex: 1 }]}
+        />
+      </View>
+    </SurfaceCard>
   );
 }
 
 export default function OnboardingScreen() {
   const router = useRouter();
+  const { resume } = useLocalSearchParams<{ resume?: string }>();
+  const resumeStep: OnboardingCheckpoint | null =
+    resume === 'wizard' || resume === 'categories' || resume === 'more' ? resume : null;
   const insets = useSafeAreaInsets();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const reduced = useReducedMotion();
-  const { colors, signInWithToken, token, summary, refresh } = useSession();
+  const {
+    colors,
+    themeMode,
+    themePreference,
+    setThemePreference,
+    signInWithToken,
+    token,
+    user,
+    summary,
+    refresh,
+    hasPinLock,
+    biometricsEnabled,
+    refreshLockState,
+    startTour,
+  } = useSession();
+  const [bioSupport, setBioSupport] = useState<BiometricSupport>({ available: false, enrolled: false, label: 'Biometrics' });
+  const [showPinSetup, setShowPinSetup] = useState(false);
+
+  useEffect(() => {
+    void getBiometricSupport().then(setBioSupport).catch(() => {});
+  }, []);
+  const themeBtnRef = useRef<React.ComponentRef<typeof View>>(null);
+  const [legalSheet, setLegalSheet] = useState<'privacy' | 'terms' | null>(null);
+  const isCompact = screenHeight < 680 || screenWidth > screenHeight;
 
   const hasExistingAccounts = (summary?.accounts.length ?? 0) > 0;
   const [step, setStep] = useState<Step>(() => {
     if (!token) return 'welcome';
+    if (resumeStep && user) return resumeStep;
     return hasExistingAccounts ? 'single-add' : 'wizard';
   });
 
+  function cycleThemePreference() {
+    const nextIdx = (THEME_CYCLE.indexOf(themePreference) + 1) % THEME_CYCLE.length;
+    const nextPref = THEME_CYCLE[nextIdx];
+    void Haptics.selectionAsync();
+    if (!reduced && themeBtnRef.current?.measureInWindow) {
+      themeBtnRef.current.measureInWindow((x, y, w, h) => {
+        setThemePreference(nextPref, { x: x + w / 2, y: y + h / 2 });
+      });
+    } else {
+      setThemePreference(nextPref);
+    }
+  }
+
   // Duolingo personalization state
   const [selectedGoal, setSelectedGoal] = useState('safe');
-  const [selectedKinds, setSelectedKinds] = useState<StandardAccountKind[]>(['momo', 'bank', 'cash']);
+  const [selectedKinds, setSelectedKinds] = useState<StandardAccountKind[]>(() =>
+    resumeStep === 'wizard' ? ['momo', 'cash'] : ['momo', 'bank', 'cash']
+  );
 
   // Auth state
   const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
+  const [showEmailAuth, setShowEmailAuth] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [recoveryNotice, setRecoveryNotice] = useState('');
+
+  const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const wizardAmountRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const singleAmountRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   // Guided wizard state
   const activeQueue = useMemo(() => {
@@ -124,8 +319,63 @@ export default function OnboardingScreen() {
   const [accessNote, setAccessNote] = useState('');
   const [singleReqId, setSingleReqId] = useState(() => newRequestId());
 
+  // Categories step state
+  const [expenseCategories, setExpenseCategories] = useState<CategoryItem[]>([]);
+  const [incomeCategories, setIncomeCategories] = useState<CategoryItem[]>([]);
+  const [newExpenseCat, setNewExpenseCat] = useState('');
+  const [newIncomeCat, setNewIncomeCat] = useState('');
+
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (step !== 'categories') return;
+    let cancelled = false;
+    void Promise.all([
+      getCategories('expense', user?.id),
+      getCategories('income', user?.id),
+    ]).then(([exp, inc]) => {
+      if (cancelled) return;
+      setExpenseCategories(exp.filter((c) => !c.archived));
+      setIncomeCategories(inc.filter((c) => !c.archived));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, user?.id]);
+
+  async function handleAddCategory(kind: 'expense' | 'income') {
+    const raw = kind === 'expense' ? newExpenseCat : newIncomeCat;
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    await addCustomCategory(kind, trimmed, false, user?.id);
+    const refreshed = await getCategories(kind, user?.id);
+    if (kind === 'expense') {
+      setExpenseCategories(refreshed.filter((c) => !c.archived));
+      setNewExpenseCat('');
+    } else {
+      setIncomeCategories(refreshed.filter((c) => !c.archived));
+      setNewIncomeCat('');
+    }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  }
+
+  async function handleRemoveCategory(kind: 'expense' | 'income', name: string) {
+    void Haptics.selectionAsync();
+    const all = await getCategories(kind, user?.id);
+    const updatedList = all.filter((c) => c.name.toLowerCase() !== name.toLowerCase());
+    await saveCategories(kind, updatedList, user?.id);
+    if (kind === 'expense') {
+      setExpenseCategories(updatedList.filter((c) => !c.archived));
+    } else {
+      setIncomeCategories(updatedList.filter((c) => !c.archived));
+    }
+  }
+
+  async function handleSkipSetup() {
+    await saveOnboardingCheckpoint(null, user?.id);
+    router.replace('/');
+  }
 
   function toggleKind(k: StandardAccountKind) {
     void Haptics.selectionAsync();
@@ -141,7 +391,8 @@ export default function OnboardingScreen() {
       setOpeningDate(new Date().toISOString().slice(0, 10));
       setStep('wizard');
     } else {
-      setStep('more');
+      void saveOnboardingCheckpoint('categories', user?.id);
+      setStep('categories');
     }
   }
 
@@ -157,6 +408,7 @@ export default function OnboardingScreen() {
       const existingCount = freshSummary?.accounts.length ?? 0;
       if (authMode === 'register' || existingCount === 0) {
         wizardReqIds.current = {};
+        void saveOnboardingCheckpoint('wizard', res.user.id);
         startWizardAt(0);
       } else {
         router.replace('/');
@@ -178,6 +430,7 @@ export default function OnboardingScreen() {
       const existingCount = freshSummary?.accounts.length ?? 0;
       if (authMode === 'register' || existingCount === 0) {
         wizardReqIds.current = {};
+        void saveOnboardingCheckpoint('wizard', res.user.id);
         startWizardAt(0);
       } else {
         router.replace('/');
@@ -306,6 +559,7 @@ export default function OnboardingScreen() {
         setOpeningDate(new Date().toISOString().slice(0, 10));
         setAccessNote('');
         setSingleReqId(newRequestId());
+        void saveOnboardingCheckpoint('more', user?.id);
         setStep('more');
       }
     } catch (e) {
@@ -316,55 +570,169 @@ export default function OnboardingScreen() {
   }
 
   if (step === 'welcome') {
+    const activeThemeMeta = THEME_META[themePreference];
+    const themeBorder = themeMode === 'dark' ? '#2A5544' : colors.border;
+    const staggerEase = Easing.bezier(0.22, 1, 0.36, 1);
+
     return (
-      <View style={[styles.root, { backgroundColor: colors.canvas, paddingTop: insets.top + 16, paddingBottom: Math.max(insets.bottom, 20) }]}>
-        <View style={styles.brandRow}>
-          <Image source={require('../../assets/images/icon.png')} style={styles.brandMark} />
-          <Text style={[styles.brandName, { color: colors.ink }]}>Cashflow</Text>
-        </View>
+      <View style={[styles.welcomeRoot, { backgroundColor: colors.canvas }]}>
+        <ScrollView
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.welcomeScroll,
+            {
+              paddingTop: Math.max(insets.top, 24) + (isCompact ? 8 : 12),
+              paddingBottom: insets.bottom > 0 ? insets.bottom + 16 : 72,
+              gap: isCompact ? 10 : 14,
+            },
+          ]}
+        >
+          {/* Brand header + integrated theme selector */}
+          <View style={styles.welcomeHeader}>
+            <View style={styles.brandRow}>
+              <Image
+                source={require('../../assets/images/icon.png')}
+                style={styles.brandMark}
+                accessibilityElementsHidden
+                importantForAccessibility="no"
+              />
+              <Text accessibilityRole="header" style={[styles.brandName, { color: colors.ink }]}>
+                Cashflow
+              </Text>
+            </View>
 
-        <View style={{ gap: 10, marginTop: 24 }}>
-          <Text style={[styles.heroHeadline, { color: colors.ink }]}>Know what is truly yours to spend.</Text>
-          <Text style={[styles.heroSub, { color: colors.inkMuted }]}>
-            One calm Ghanaian ledger for MoMo, bank, cash, and Susu. Set bills aside before you spend.
-          </Text>
-        </View>
-
-        <View style={[styles.previewCard, { backgroundColor: colors.strongTop }]}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: '#C4D6CA' }}>Example ledger · Available</Text>
-            <View style={{ backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
-              <Text style={{ fontFamily: fonts.semiBold, fontSize: 11, color: '#E3B963' }}>GHS</Text>
+            <View ref={themeBtnRef} collapsable={false}>
+              <PressScale
+                onPress={cycleThemePreference}
+                accessibilityLabel={`Theme: ${activeThemeMeta.label}`}
+                accessibilityHint="Double tap to switch between Auto, Light, and Dark appearance"
+                style={[styles.themePill, { backgroundColor: colors.surface, borderColor: themeBorder }]}
+              >
+                <MaterialIcons name={activeThemeMeta.icon} size={16} color={colors.goldText} />
+                <Text style={[styles.themePillText, { color: colors.ink }]}>{activeThemeMeta.label}</Text>
+              </PressScale>
             </View>
           </View>
-          <Text style={{ fontFamily: fonts.display, fontSize: 36, color: '#FFFFFF', letterSpacing: -0.8, fontVariant: ['tabular-nums'] }}>
-            GH₵ 2,840.00
-          </Text>
-          <View style={{ height: 1, backgroundColor: 'rgba(255,255,255,0.14)' }} />
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-            <View>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 11, color: '#B8C9BA' }}>Confirmed</Text>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: '#FFFFFF', fontVariant: ['tabular-nums'] }}>GH₵ 4,100.00</Text>
-            </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 11, color: '#B8C9BA' }}>Reserved bills</Text>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: '#E3B963', fontVariant: ['tabular-nums'] }}>-GH₵ 1,260.00</Text>
-            </View>
-          </View>
-        </View>
 
-        <View style={{ flex: 1 }} />
-        <View style={{ gap: 10 }}>
-          <PrimaryButton label="Get started" icon="arrow-forward" onPress={() => setStep('goal')} />
-          <SecondaryButton
-            label="I already have an account"
-            icon="mail"
-            onPress={() => {
-              setAuthMode('login');
-              setStep('auth');
-            }}
-          />
-        </View>
+          {/* Hero illustration + headline + supporting copy */}
+          <View style={[styles.welcomeCenter, isCompact && styles.welcomeCenterCompact]}>
+            <Animated.View
+              entering={reduced ? undefined : FadeIn.duration(340).easing(staggerEase)}
+              style={styles.heroIllustrationWrap}
+            >
+              <WelcomeHeroIllustration compact={isCompact} />
+            </Animated.View>
+
+            <Animated.View
+              entering={reduced ? undefined : FadeInDown.delay(70).duration(340).easing(staggerEase)}
+              style={styles.welcomeCopy}
+            >
+              <Text
+                accessibilityRole="header"
+                style={[styles.heroHeadline, { color: colors.ink }, isCompact && styles.heroHeadlineCompact]}
+              >
+                Your money, in one clear view.
+              </Text>
+              <Text style={[styles.heroSub, { color: colors.inkMuted }]}>
+                Track MoMo, bank and cash. Set aside bills and know what&apos;s safe to spend.
+              </Text>
+            </Animated.View>
+          </View>
+
+          {/* Primary + secondary actions + truthful privacy/terms footer */}
+          <Animated.View
+            entering={reduced ? undefined : FadeInDown.delay(130).duration(340).easing(staggerEase)}
+            style={styles.welcomeActions}
+          >
+            <PrimaryButton
+              label="Get started"
+              icon="arrow-forward"
+              accessibilityHint="Set up your accounts and preferences"
+              onPress={() => setStep('goal')}
+            />
+            <SecondaryButton
+              label="Log in"
+              icon="login"
+              accessibilityHint="Sign in to an existing Cashflow account"
+              onPress={() => {
+                setError(null);
+                setShowEmailAuth(false);
+                setAuthMode('login');
+                setStep('auth');
+              }}
+            />
+
+            <View style={styles.legalFooter}>
+              <Text style={[styles.legalNote, { color: colors.inkSubtle }]}>
+                Private manual ledger · No bank login or SMS access
+              </Text>
+              <View style={styles.legalLinksRow}>
+                <PressScale
+                  onPress={() => setLegalSheet('privacy')}
+                  accessibilityLabel="Privacy Policy"
+                  style={styles.legalLinkBtn}
+                >
+                  <Text style={[styles.legalLinkText, { color: colors.inkMuted }]}>Privacy</Text>
+                </PressScale>
+                <Text aria-hidden style={{ color: colors.inkSubtle, fontSize: 12 }}>·</Text>
+                <PressScale
+                  onPress={() => setLegalSheet('terms')}
+                  accessibilityLabel="Terms of Use"
+                  style={styles.legalLinkBtn}
+                >
+                  <Text style={[styles.legalLinkText, { color: colors.inkMuted }]}>Terms</Text>
+                </PressScale>
+              </View>
+            </View>
+          </Animated.View>
+        </ScrollView>
+
+        <Modal
+          visible={legalSheet !== null}
+          transparent
+          animationType={reduced ? 'none' : 'fade'}
+          onRequestClose={() => setLegalSheet(null)}
+        >
+          <View style={styles.legalModalBackdrop}>
+            <SurfaceCard style={styles.legalModalCard}>
+              <View style={styles.legalModalHeader}>
+                <Text accessibilityRole="header" style={[styles.legalModalTitle, { color: colors.ink }]}>
+                  {legalSheet === 'privacy' ? 'Privacy in Cashflow' : 'Terms of Use'}
+                </Text>
+                <PressScale
+                  onPress={() => setLegalSheet(null)}
+                  accessibilityLabel="Close"
+                  style={[styles.legalCloseBtn, { backgroundColor: colors.soft }]}
+                >
+                  <MaterialIcons name="close" size={18} color={colors.ink} />
+                </PressScale>
+              </View>
+              <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ gap: 10 }}>
+                {legalSheet === 'privacy' ? (
+                  <>
+                    <Text style={[styles.legalBody, { color: colors.inkMuted }]}>
+                      Cashflow is a private manual money tracker. It never connects to your bank, never reads your SMS messages, and never initiates payments or transfers.
+                    </Text>
+                    <Text style={[styles.legalBody, { color: colors.inkMuted }]}>
+                      Balances, transactions, and planned bills are only recorded when you enter or confirm them. You can export your full ledger or delete your account and data at any time from Profile.
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Text style={[styles.legalBody, { color: colors.inkMuted }]}>
+                      Cashflow provides personal budgeting and record-keeping tools in Ghanaian Cedis (GH₵). It is not a bank, mobile money operator, or regulated financial institution.
+                    </Text>
+                    <Text style={[styles.legalBody, { color: colors.inkMuted }]}>
+                      Available-to-spend figures are estimates derived from the confirmed balances and pending bills you record. Always verify actual balances with your provider before making payments.
+                    </Text>
+                  </>
+                )}
+              </ScrollView>
+              <PrimaryButton label="Done" onPress={() => setLegalSheet(null)} />
+            </SurfaceCard>
+          </View>
+        </Modal>
       </View>
     );
   }
@@ -462,6 +830,8 @@ export default function OnboardingScreen() {
               wizardReqIds.current = {};
               startWizardAt(0);
             } else {
+              setError(null);
+              setShowEmailAuth(false);
               setAuthMode('register');
               setStep('auth');
             }
@@ -491,67 +861,172 @@ export default function OnboardingScreen() {
               {authMode === 'register' ? 'Save your progress' : 'Welcome back'}
             </Text>
             <Text style={[styles.stepSub, { color: colors.inkMuted }]}>
-              {authMode === 'register' ? 'Create your private Neon ledger.' : 'Sign in to restore your accounts.'}
+              {authMode === 'register'
+                ? 'Back up your accounts privately and sync across devices.'
+                : 'Sign in to restore your accounts and balances.'}
             </Text>
           </View>
 
-          <View style={{ gap: 12, marginTop: 18 }}>
-            {authMode === 'register' ? (
-              <SurfaceCard style={styles.fieldBox}>
-                <Text style={[styles.fieldLabel, { color: colors.inkSubtle }]}>Your name</Text>
-                <TextInput
+          <SurfaceCard style={styles.authHeroCard}>
+            <PressScale
+              onPress={() => void handleGoogleSignIn()}
+              disabled={loading}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+              style={[
+                styles.googleHeroBtn,
+                {
+                  backgroundColor: colors.strong,
+                  borderColor: themeMode === 'dark' ? '#336D56' : colors.strong,
+                  borderWidth: 1,
+                  opacity: loading ? 0.72 : 1,
+                },
+              ]}
+            >
+              {loading && !showEmailAuth ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <View style={styles.googleBadge}>
+                  <Svg width={16} height={16} viewBox="0 0 24 24">
+                    <Path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <Path
+                      fill="#34A853"
+                      d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.22 1.18-3.24 0-5.99-2.19-6.97-5.13H1.03v3.14C3.05 21.19 7.23 24 12 24Z"
+                    />
+                    <Path
+                      fill="#FBBC05"
+                      d="M5.03 14.04A7.2 7.2 0 0 1 4.65 12c0-.71.13-1.4.38-2.04V6.82H1.03A11.99 11.99 0 0 0 0 12c0 1.94.46 3.77 1.03 5.18l4-3.14Z"
+                    />
+                    <Path
+                      fill="#EA4335"
+                      d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.07 1.19 15.3 0 12 0 7.23 0 3.05 2.81 1.03 6.82l4 3.14c.98-2.94 3.73-5.21 6.97-5.21Z"
+                    />
+                  </Svg>
+                </View>
+              )}
+              <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: '#FFFFFF' }}>
+                Continue with Google
+              </Text>
+            </PressScale>
+            <View style={styles.privacyRow}>
+              <MaterialIcons name="lock-outline" size={14} color={colors.inkSubtle} />
+              <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>
+                Private records · We never access your bank or SMS.
+              </Text>
+            </View>
+          </SurfaceCard>
+
+          <View style={styles.orRow}>
+            <View style={[styles.orLine, { backgroundColor: colors.divider }]} />
+            <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: colors.inkSubtle }}>or use email</Text>
+            <View style={[styles.orLine, { backgroundColor: colors.divider }]} />
+          </View>
+
+          {!showEmailAuth ? (
+            <SecondaryButton
+              label={authMode === 'register' ? 'Use email & password instead' : 'Sign in with email & password'}
+              icon="mail"
+              onPress={() => {
+                setError(null);
+                setShowEmailAuth(true);
+              }}
+            />
+          ) : (
+            <Animated.View entering={reduced ? undefined : FadeIn.duration(180)} style={{ gap: 12 }}>
+              {authMode === 'register' ? (
+                <FormField
+                  label="Your name"
                   value={displayName}
                   onChangeText={setDisplayName}
                   placeholder="Joseph Stanley"
-                  placeholderTextColor={colors.inkSubtle}
-                  style={[styles.input, { color: colors.ink }]}
+                  autoCapitalize="words"
+                  autoComplete="name"
+                  textContentType="name"
+                  onSubmitEditing={() => emailRef.current?.focus()}
                 />
-              </SurfaceCard>
-            ) : null}
+              ) : null}
 
-            <SurfaceCard style={styles.fieldBox}>
-              <Text style={[styles.fieldLabel, { color: colors.inkSubtle }]}>Email address</Text>
-              <TextInput
+              <FormField
+                label="Email address"
+                inputRef={emailRef}
                 value={email}
                 onChangeText={setEmail}
                 autoCapitalize="none"
                 keyboardType="email-address"
+                autoComplete="email"
+                textContentType="emailAddress"
                 placeholder="you@example.com"
-                placeholderTextColor={colors.inkSubtle}
-                style={[styles.input, { color: colors.ink }]}
+                onSubmitEditing={() => passwordRef.current?.focus()}
               />
-            </SurfaceCard>
 
-            <SurfaceCard style={styles.fieldBox}>
-              <Text style={[styles.fieldLabel, { color: colors.inkSubtle }]}>Password (8+ characters)</Text>
-              <TextInput
+              <FormField
+                label="Password (8+ characters)"
+                inputRef={passwordRef}
                 value={password}
                 onChangeText={setPassword}
-                secureTextEntry
+                secureTextEntry={!showPassword}
+                autoCapitalize="none"
+                autoComplete={authMode === 'register' ? 'new-password' : 'password'}
+                textContentType={authMode === 'register' ? 'newPassword' : 'password'}
                 placeholder="••••••••"
-                placeholderTextColor={colors.inkSubtle}
-                style={[styles.input, { color: colors.ink }]}
+                returnKeyType="done"
+                onSubmitEditing={handleAuth}
+                rightSlot={
+                  <PressScale
+                    onPress={() => setShowPassword((prev) => !prev)}
+                    accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                    style={styles.eyeBtn}
+                  >
+                    <MaterialIcons name={showPassword ? 'visibility-off' : 'visibility'} size={20} color={colors.inkSubtle} />
+                  </PressScale>
+                }
               />
-            </SurfaceCard>
-          </View>
+
+              <PrimaryButton label={authMode === 'register' ? 'Create account' : 'Sign in with email'} loading={loading} onPress={handleAuth} />
+
+              <View style={styles.authFooterLinks}>
+                {authMode === 'login' ? (
+                  <PressScale onPress={() => void handleRecoveryRequest()} disabled={loading} style={styles.textLinkBtn}>
+                    <Text style={{ color: themeMode === 'dark' ? colors.income : colors.strong, fontFamily: fonts.semiBold, fontSize: 13 }}>
+                      Forgot password? Send recovery email
+                    </Text>
+                  </PressScale>
+                ) : null}
+                <PressScale
+                  onPress={() => {
+                    setError(null);
+                    setRecoveryNotice('');
+                    setAuthMode((m) => (m === 'register' ? 'login' : 'register'));
+                  }}
+                  disabled={loading}
+                  style={styles.textLinkBtn}
+                >
+                  <Text style={{ color: colors.inkMuted, fontFamily: fonts.medium, fontSize: 13 }}>
+                    {authMode === 'register' ? 'Already have an account? Sign in' : 'New to Cashflow? Create an account'}
+                  </Text>
+                </PressScale>
+              </View>
+
+              {!!recoveryNotice && (
+                <View style={[styles.banner, { backgroundColor: colors.incomeSoft }]}>
+                  <MaterialIcons name="mark-email-read" size={18} color={colors.income} />
+                  <Text accessibilityLiveRegion="polite" style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.income, flex: 1 }}>
+                    {recoveryNotice}
+                  </Text>
+                </View>
+              )}
+            </Animated.View>
+          )}
 
           {error ? (
-            <View style={[styles.banner, { backgroundColor: colors.expenseSoft }]}>
+            <View accessibilityLiveRegion="polite" style={[styles.banner, { backgroundColor: colors.expenseSoft }]}>
               <MaterialIcons name="info" size={18} color={colors.expense} />
               <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.expense, flex: 1 }}>{error}</Text>
             </View>
           ) : null}
-
-          <View style={{ marginTop: 24, gap: 10 }}>
-            <PrimaryButton label={authMode === 'register' ? 'Continue' : 'Sign in'} loading={loading} onPress={handleAuth} />
-            <SecondaryButton label="Continue with Google" icon="account-circle" onPress={() => void handleGoogleSignIn()} />
-            {authMode === 'login' ? (
-              <PressScale onPress={() => void handleRecoveryRequest()} disabled={loading} style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ color: colors.strong, fontFamily: fonts.semiBold }}>Forgot password? Send recovery email</Text>
-              </PressScale>
-            ) : null}
-            {!!recoveryNotice && <Text accessibilityLiveRegion="polite" style={{ color: colors.income, textAlign: 'center' }}>{recoveryNotice}</Text>}
-          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     );
@@ -583,32 +1058,22 @@ export default function OnboardingScreen() {
           </View>
 
           <View style={{ gap: 12, marginTop: 18 }}>
-            <SurfaceCard style={styles.fieldBox}>
-              <Text style={[styles.fieldLabel, { color: colors.inkSubtle }]}>{current.nameLabel}</Text>
-              <TextInput
-                value={wizardName}
-                onChangeText={setWizardName}
-                maxLength={80}
-                placeholder={current.placeholder}
-                placeholderTextColor={colors.inkSubtle}
-                style={[styles.input, { color: colors.ink }]}
-              />
-            </SurfaceCard>
+            <FormField
+              label={current.nameLabel}
+              value={wizardName}
+              onChangeText={setWizardName}
+              maxLength={80}
+              placeholder={current.placeholder}
+              onSubmitEditing={() => wizardAmountRef.current?.focus()}
+            />
 
-            <SurfaceCard style={{ ...styles.fieldBox, borderColor: colors.strong, borderWidth: 1.5 }}>
-              <Text style={[styles.fieldLabel, { color: colors.inkMuted }]}>Opening balance</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                <Text style={{ fontFamily: fonts.bold, fontSize: 20, color: colors.inkMuted }}>GH₵</Text>
-                <TextInput
-                  value={wizardAmount}
-                  onChangeText={setWizardAmount}
-                  keyboardType="decimal-pad"
-                  placeholder="0.00"
-                  placeholderTextColor={colors.inkSubtle}
-                  style={[styles.amountInput, { color: colors.ink, flex: 1 }]}
-                />
-              </View>
-            </SurfaceCard>
+            <AmountField
+              label="Opening balance"
+              inputRef={wizardAmountRef}
+              value={wizardAmount}
+              onChangeText={setWizardAmount}
+              onSubmitEditing={handleWizardNext}
+            />
             <CalendarDateField label="Opening balance date" value={openingDate} onChange={setOpeningDate} />
           </View>
 
@@ -623,6 +1088,178 @@ export default function OnboardingScreen() {
           <View style={{ gap: 10, marginTop: 24 }}>
             <PrimaryButton label="Next" icon="arrow-forward" loading={loading} onPress={handleWizardNext} />
             <SecondaryButton label={`Skip ${current.title}`} onPress={() => startWizardAt(wizardIdx + 1)} />
+            <PressScale
+              onPress={() => void handleSkipSetup()}
+              accessibilityLabel="Skip setup"
+              style={styles.textLinkBtn}
+            >
+              <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: colors.inkMuted }}>
+                Skip setup
+              </Text>
+            </PressScale>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  }
+
+  if (step === 'categories') {
+    return (
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: colors.canvas }}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[
+            styles.scrollRoot,
+            { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 24), gap: 16 },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          <ProgressHeader progress={0.84} onBack={() => setStep('wizard')} />
+
+          <Animated.View entering={reduced ? undefined : FadeIn.duration(180)} style={{ gap: 6, marginTop: 8 }}>
+            <Text style={[styles.stepTitle, { color: colors.ink }]}>Tailor your categories</Text>
+            <Text style={[styles.stepSub, { color: colors.inkMuted }]}>
+              Add the expenses and income you use most so recording takes one tap.
+            </Text>
+          </Animated.View>
+
+          <SurfaceCard style={styles.catCard}>
+            <View style={styles.catCardHeader}>
+              <View style={[styles.catBadge, { backgroundColor: colors.expenseSoft }]}>
+                <MaterialIcons name="arrow-upward" size={16} color={colors.expense} />
+              </View>
+              <Text style={[styles.catSectionTitle, { color: colors.ink }]}>Expense categories</Text>
+            </View>
+            <View style={styles.chipWrap}>
+              {expenseCategories.map((cat) => (
+                <PressScale
+                  key={`exp-${cat.name}`}
+                  onPress={() => void handleRemoveCategory('expense', cat.name)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${cat.name}`}
+                  style={[styles.catChip, { backgroundColor: colors.soft, borderColor: colors.border }]}
+                >
+                  <Text style={[styles.catChipText, { color: colors.ink }]}>{cat.name}</Text>
+                  <MaterialIcons name="close" size={14} color={colors.inkMuted} />
+                </PressScale>
+              ))}
+            </View>
+            <View style={styles.catInputRow}>
+              <TextInput
+                value={newExpenseCat}
+                onChangeText={setNewExpenseCat}
+                placeholder="e.g. Fuel, Data, Church"
+                placeholderTextColor={colors.inkSubtle}
+                returnKeyType="done"
+                onSubmitEditing={() => void handleAddCategory('expense')}
+                accessibilityLabel="New expense category"
+                style={[
+                  styles.catInput,
+                  { color: colors.ink, backgroundColor: colors.canvas, borderColor: colors.border },
+                ]}
+              />
+              <PressScale
+                onPress={() => void handleAddCategory('expense')}
+                disabled={!newExpenseCat.trim()}
+                accessibilityLabel="Add expense category"
+                style={[
+                  styles.catAddBtn,
+                  {
+                    backgroundColor: newExpenseCat.trim() ? colors.strong : colors.disabledBg,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.catAddBtnText,
+                    { color: newExpenseCat.trim() ? '#FFFFFF' : colors.disabledText },
+                  ]}
+                >
+                  Add
+                </Text>
+              </PressScale>
+            </View>
+          </SurfaceCard>
+
+          <SurfaceCard style={styles.catCard}>
+            <View style={styles.catCardHeader}>
+              <View style={[styles.catBadge, { backgroundColor: colors.incomeSoft }]}>
+                <MaterialIcons name="arrow-downward" size={16} color={colors.income} />
+              </View>
+              <Text style={[styles.catSectionTitle, { color: colors.ink }]}>Income categories</Text>
+            </View>
+            <View style={styles.chipWrap}>
+              {incomeCategories.map((cat) => (
+                <PressScale
+                  key={`inc-${cat.name}`}
+                  onPress={() => void handleRemoveCategory('income', cat.name)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${cat.name}`}
+                  style={[styles.catChip, { backgroundColor: colors.soft, borderColor: colors.border }]}
+                >
+                  <Text style={[styles.catChipText, { color: colors.ink }]}>{cat.name}</Text>
+                  <MaterialIcons name="close" size={14} color={colors.inkMuted} />
+                </PressScale>
+              ))}
+            </View>
+            <View style={styles.catInputRow}>
+              <TextInput
+                value={newIncomeCat}
+                onChangeText={setNewIncomeCat}
+                placeholder="e.g. Salary, Freelance, Side hustle"
+                placeholderTextColor={colors.inkSubtle}
+                returnKeyType="done"
+                onSubmitEditing={() => void handleAddCategory('income')}
+                accessibilityLabel="New income category"
+                style={[
+                  styles.catInput,
+                  { color: colors.ink, backgroundColor: colors.canvas, borderColor: colors.border },
+                ]}
+              />
+              <PressScale
+                onPress={() => void handleAddCategory('income')}
+                disabled={!newIncomeCat.trim()}
+                accessibilityLabel="Add income category"
+                style={[
+                  styles.catAddBtn,
+                  {
+                    backgroundColor: newIncomeCat.trim() ? colors.strong : colors.disabledBg,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.catAddBtnText,
+                    { color: newIncomeCat.trim() ? '#FFFFFF' : colors.disabledText },
+                  ]}
+                >
+                  Add
+                </Text>
+              </PressScale>
+            </View>
+          </SurfaceCard>
+
+          <View style={{ flex: 1, minHeight: 8 }} />
+
+          <View style={{ gap: 8 }}>
+            <PrimaryButton
+              label="Continue"
+              icon="arrow-forward"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void saveOnboardingCheckpoint('more', user?.id);
+                setStep('more');
+              }}
+            />
+            <PressScale
+              onPress={() => void handleSkipSetup()}
+              accessibilityLabel="Skip setup"
+              style={styles.textLinkBtn}
+            >
+              <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: colors.inkMuted }}>
+                Skip setup
+              </Text>
+            </PressScale>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -630,13 +1267,36 @@ export default function OnboardingScreen() {
   }
 
   if (step === 'more') {
-    return (
-      <View style={[styles.root, { backgroundColor: colors.canvas, paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 24) }]}>
-        <ProgressHeader progress={1} onBack={() => startWizardAt(activeQueue.length - 1)} />
+    const lockActive = hasPinLock;
+    const lockSubtitle = lockActive
+      ? biometricsEnabled && bioSupport.available && bioSupport.enrolled
+        ? `${bioSupport.label} and 4-digit PIN enabled`
+        : '4-digit PIN enabled (biometrics active on supported devices)'
+      : 'Unlock with fingerprint or 4-digit PIN instead of typing your password each time';
 
-        <View style={{ gap: 6, marginTop: 20 }}>
-          <Text style={[styles.stepTitle, { color: colors.ink }]}>You&apos;re all set</Text>
-          <Text style={[styles.stepSub, { color: colors.inkMuted }]}>Review your opening accounts or add another.</Text>
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={[
+            styles.scrollRoot,
+            {
+              flexGrow: 1,
+              paddingTop: insets.top + 12,
+              paddingBottom: Math.max(insets.bottom, 24),
+            },
+          ]}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+        >
+        <ProgressHeader progress={1} onBack={() => setStep('categories')} />
+
+        <View style={{ gap: 10, marginTop: 22, alignItems: 'center' }}>
+          <AnimatedCheckmark size={56} color={colors.income} bgColor={colors.incomeSoft} />
+          <Text style={[styles.stepTitle, { color: colors.ink, textAlign: 'center' }]}>You&apos;re all set</Text>
+          <Text style={[styles.stepSub, { color: colors.inkMuted, textAlign: 'center' }]}>
+            Review your opening accounts or add another.
+          </Text>
         </View>
 
         <View style={{ gap: 12, marginTop: 18 }}>
@@ -663,8 +1323,49 @@ export default function OnboardingScreen() {
           )}
         </View>
 
-        <View style={{ flex: 1 }} />
+        <View style={{ flex: 1, minHeight: 20 }} />
+
         <View style={{ gap: 10 }}>
+          <PressScale
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: lockActive }}
+            accessibilityLabel="Sign in with biometrics & PIN"
+            accessibilityHint={lockSubtitle}
+            onPress={() => {
+              if (!user) return;
+              void Haptics.selectionAsync();
+              if (lockActive) {
+                void clearAppLock(user.id).then(() => refreshLockState());
+              } else {
+                setShowPinSetup(true);
+              }
+            }}
+            style={[
+              styles.optionRow,
+              {
+                backgroundColor: lockActive ? colors.incomeSoft : colors.surface,
+                borderColor: lockActive ? colors.income : colors.border,
+              },
+            ]}
+          >
+            <View style={[styles.optIcon, { backgroundColor: lockActive ? colors.income : colors.soft }]}>
+              <MaterialIcons name="fingerprint" size={20} color={lockActive ? '#FFFFFF' : colors.ink} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.ink }}>
+                Sign in with biometrics & PIN
+              </Text>
+              <Text style={{ fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, color: colors.inkMuted }}>
+                {lockSubtitle}
+              </Text>
+            </View>
+            <MaterialIcons
+              name={lockActive ? 'check-box' : 'check-box-outline-blank'}
+              size={22}
+              color={lockActive ? colors.income : colors.inkSubtle}
+            />
+          </PressScale>
+
           <SecondaryButton
             label="Add another account"
             icon="add"
@@ -678,9 +1379,51 @@ export default function OnboardingScreen() {
             label="Finish setup"
             icon="check"
             disabled={addedAccounts.length === 0}
-            onPress={() => router.replace('/')}
+            onPress={() => {
+              void saveOnboardingCheckpoint(null, user?.id).then(() => {
+                startTour();
+                router.replace('/');
+              });
+            }}
           />
+          <PressScale
+            onPress={() => void handleSkipSetup()}
+            accessibilityLabel="Skip setup"
+            style={styles.textLinkBtn}
+          >
+            <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: colors.inkMuted }}>
+              Skip setup
+            </Text>
+          </PressScale>
         </View>
+
+        {showPinSetup && user ? (
+          <PinSetupModal
+            visible
+            mode="setup"
+            userId={user.id}
+            biometricsEnabled={true}
+            colors={colors}
+            onClose={() => setShowPinSetup(false)}
+            onSaved={() => {
+              setShowPinSetup(false);
+              void refreshLockState();
+            }}
+          />
+        ) : null}
+        </ScrollView>
+        {!reduced ? (
+          <View style={StyleSheet.absoluteFill} pointerEvents="none">
+            <ConfettiCannon
+              count={90}
+              origin={{ x: screenWidth / 2, y: -20 }}
+              explosionSpeed={350}
+              fallSpeed={3000}
+              fadeOut
+              colors={['#10B981', '#D99B38', '#FDE68A', '#38BDF8', '#F43F5E', '#A7F3D0']}
+            />
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -704,45 +1447,32 @@ export default function OnboardingScreen() {
         />
 
         <View style={{ gap: 12, marginTop: 18 }}>
-          <SurfaceCard style={styles.fieldBox}>
-            <Text style={[styles.fieldLabel, { color: colors.inkSubtle }]}>Account name</Text>
-            <TextInput
-              value={accName}
-              onChangeText={setAccName}
-              maxLength={80}
-              placeholder="e.g. Susu or Fidelity Bank"
-              placeholderTextColor={colors.inkSubtle}
-              style={[styles.input, { color: colors.ink }]}
-            />
-          </SurfaceCard>
+          <FormField
+            label="Account name"
+            value={accName}
+            onChangeText={setAccName}
+            maxLength={80}
+            placeholder="e.g. Susu or Fidelity Bank"
+            onSubmitEditing={() => singleAmountRef.current?.focus()}
+          />
 
-          <SurfaceCard style={{ ...styles.fieldBox, borderColor: colors.strong, borderWidth: 1.5 }}>
-            <Text style={[styles.fieldLabel, { color: colors.inkMuted }]}>Opening balance</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-              <Text style={{ fontFamily: fonts.bold, fontSize: 20, color: colors.inkMuted }}>GH₵</Text>
-              <TextInput
-                value={openingGHS}
-                onChangeText={setOpeningGHS}
-                keyboardType="decimal-pad"
-                placeholder="0.00"
-                placeholderTextColor={colors.inkSubtle}
-                style={[styles.amountInput, { color: colors.ink, flex: 1 }]}
-              />
-            </View>
-          </SurfaceCard>
+          <AmountField
+            label="Opening balance"
+            inputRef={singleAmountRef}
+            value={openingGHS}
+            onChangeText={setOpeningGHS}
+          />
 
           <CalendarDateField label="Opening balance date" value={openingDate} onChange={setOpeningDate} />
-          <SurfaceCard style={styles.fieldBox}>
-            <Text style={[styles.fieldLabel, { color: colors.inkSubtle }]}>Access note (optional)</Text>
-            <TextInput
-              value={accessNote}
-              onChangeText={setAccessNote}
-              maxLength={120}
-              placeholder="e.g. Payout every Friday · Access varies"
-              placeholderTextColor={colors.inkSubtle}
-              style={[styles.input, { color: colors.ink }]}
-            />
-          </SurfaceCard>
+          <FormField
+            label="Access note (optional)"
+            value={accessNote}
+            onChangeText={setAccessNote}
+            maxLength={120}
+            placeholder="e.g. Payout every Friday · Access varies"
+            returnKeyType="done"
+            onSubmitEditing={handleSingleCreate}
+          />
         </View>
 
         {error ? (
@@ -762,25 +1492,90 @@ export default function OnboardingScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 20 },
+  welcomeRoot: { flex: 1 },
   scrollRoot: { flexGrow: 1, paddingHorizontal: 20 },
+  welcomeScroll: { flexGrow: 1, justifyContent: 'space-between', paddingHorizontal: 24 },
+  welcomeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  brandMark: { width: 42, height: 42, borderRadius: 12 },
-  brandName: { fontFamily: fonts.bold, fontSize: 18 },
-  heroHeadline: { fontFamily: fonts.display, fontSize: 38, lineHeight: 42, letterSpacing: -0.9 },
-  heroSub: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 },
-  previewCard: { borderRadius: 22, padding: 20, gap: 12, marginTop: 22 },
+  brandMark: { width: 38, height: 38, borderRadius: 11 },
+  brandName: { fontFamily: fonts.displayBold, fontSize: 23, letterSpacing: -0.3 },
+  themePill: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  themePillText: { fontFamily: fonts.semiBold, fontSize: 13 },
+  welcomeCenter: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 22, paddingVertical: 8 },
+  welcomeCenterCompact: { gap: 14, paddingVertical: 4 },
+  heroIllustrationWrap: { width: '100%', alignItems: 'center' },
+  welcomeCopy: { gap: 10, alignItems: 'center', maxWidth: 340 },
+  heroHeadline: { fontFamily: fonts.display, fontSize: 34, lineHeight: 40, letterSpacing: -0.6, textAlign: 'center' },
+  heroHeadlineCompact: { fontSize: 29, lineHeight: 34 },
+  heroSub: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 22, textAlign: 'center', maxWidth: 310 },
+  welcomeActions: { gap: 10 },
+  legalFooter: { alignItems: 'center', gap: 2, marginTop: 4 },
+  legalNote: { fontFamily: fonts.regular, fontSize: 12, textAlign: 'center' },
+  legalLinksRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  legalLinkBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' },
+  legalLinkText: { fontFamily: fonts.semiBold, fontSize: 12, textDecorationLine: 'underline' },
+  legalModalBackdrop: { flex: 1, backgroundColor: 'rgba(6, 20, 15, 0.62)', justifyContent: 'center', padding: 20 },
+  legalModalCard: { padding: 20, gap: 14 },
+  legalModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  legalModalTitle: { fontFamily: fonts.bold, fontSize: 18, flex: 1 },
+  legalCloseBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  legalBody: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 21 },
   progRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
-  backCircle: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  progTrack: { flex: 1, height: 8, borderRadius: 4, overflow: 'hidden' },
-  progFill: { height: '100%', borderRadius: 4 },
+  backCircle: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  progTrack: { flex: 1, height: 6, borderRadius: 3, overflow: 'hidden' },
+  progFill: { height: '100%', borderRadius: 3 },
+  progBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   stepTitle: { fontFamily: fonts.bold, fontSize: 26, letterSpacing: -0.6 },
   stepSub: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
   optionRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, borderWidth: 1.5, minHeight: 62 },
   optIcon: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  fieldBox: { padding: 16, gap: 4 },
+  fieldBox: { paddingHorizontal: 16, paddingVertical: 14, gap: 4 },
   fieldLabel: { fontFamily: fonts.medium, fontSize: 12 },
+  fieldInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   input: { fontFamily: fonts.semiBold, fontSize: 16, paddingVertical: 4 },
+  eyeBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -8 },
   amountInput: { fontFamily: fonts.bold, fontSize: 32, paddingVertical: 4, fontVariant: ['tabular-nums'] },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 14, marginTop: 14 },
   summaryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14 },
+  authHeroCard: { padding: 16, gap: 12, marginTop: 22 },
+  googleHeroBtn: { height: 54, borderRadius: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  googleBadge: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  privacyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  authFooterLinks: { alignItems: 'center', gap: 4, marginTop: 4 },
+  textLinkBtn: { minHeight: 44, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+  orRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 18 },
+  orLine: { flex: 1, height: 1 },
+  catCard: { padding: 16, gap: 12 },
+  catCardHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  catBadge: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  catSectionTitle: { fontFamily: fonts.bold, fontSize: 15 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  catChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1 },
+  catChipText: { fontFamily: fonts.medium, fontSize: 13 },
+  catInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+  catInput: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontFamily: fonts.medium,
+    fontSize: 14,
+  },
+  catAddBtn: {
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  catAddBtnText: { fontFamily: fonts.bold, fontSize: 14 },
 });

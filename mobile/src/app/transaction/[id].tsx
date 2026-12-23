@@ -1,7 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CalendarDateField } from '@/components/ui/CalendarDateField';
@@ -9,7 +9,15 @@ import { ModalHeader, PressScale, PrimaryButton, SecondaryButton, SurfaceCard } 
 import { api, ApiError, type LedgerTransaction } from '@/data/api';
 import { getCategories } from '@/data/cache';
 import { useSession } from '@/data/session';
-import { fonts, formatGHS } from '@/theme/tokens';
+import { fonts, formatGHS, newRequestId } from '@/theme/tokens';
+
+function parseMoneyPesewas(raw: string): number | null {
+  const normalized = raw.trim().replace(/,/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null;
+  const [whole, frac = ''] = normalized.split('.');
+  const pesewas = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+  return Number.isSafeInteger(pesewas) ? pesewas : null;
+}
 
 export default function TransactionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -30,51 +38,79 @@ export default function TransactionDetailScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const fetchTransaction = useCallback(
+    (txId: string) => {
+      if (!token) return;
+      void api
+        .getTransaction(token, txId)
+        .then((res) => {
+          const t = res.transaction;
+          setError(null);
+          setTx(t);
+          setAmountText((t.amountPesewas / 100).toFixed(2));
+          setCategory(t.category || '');
+          setFinancialDate(t.financialDate.slice(0, 10));
+          setNote(t.note || '');
+          if (t.kind === 'transfer' && t.effects.length === 2) {
+            const fromEff = t.effects.find((e) => e.signedPesewas < 0);
+            const toEff = t.effects.find((e) => e.signedPesewas > 0);
+            setAccountId(fromEff?.accountId || '');
+            setDestinationId(toEff?.accountId || '');
+          } else {
+            setAccountId(t.effects[0]?.accountId || '');
+          }
+          if (t.kind === 'expense' || t.kind === 'income') {
+            void getCategories(t.kind).then((list) => {
+              setCategories(list.filter((c) => !c.archived).map((c) => c.name));
+            });
+          }
+        })
+        .catch(() => setError('Could not load transaction'))
+        .finally(() => setLoading(false));
+    },
+    [token]
+  );
+
   useEffect(() => {
-    if (!token || !id) return;
-    void api
-      .getTransaction(token, id)
-      .then((res) => {
-        const t = res.transaction;
-        setTx(t);
-        setAmountText((t.amountPesewas / 100).toFixed(2));
-        setCategory(t.category || '');
-        setFinancialDate(t.financialDate.slice(0, 10));
-        setNote(t.note || '');
-        if (t.kind === 'transfer' && t.effects.length === 2) {
-          const fromEff = t.effects.find((e) => e.signedPesewas < 0);
-          const toEff = t.effects.find((e) => e.signedPesewas > 0);
-          setAccountId(fromEff?.accountId || '');
-          setDestinationId(toEff?.accountId || '');
-        } else {
-          setAccountId(t.effects[0]?.accountId || '');
-        }
-        if (t.kind === 'expense' || t.kind === 'income') {
-          void getCategories(t.kind).then((list) => {
-            setCategories(list.filter((c) => !c.archived).map((c) => c.name));
-          });
-        }
-      })
-      .catch(() => setError('Could not load transaction'))
-      .finally(() => setLoading(false));
-  }, [token, id]);
+    if (!id) return;
+    fetchTransaction(id);
+  }, [id, fetchTransaction]);
+
+  const isReadOnly = Boolean(
+    tx && (tx.kind === 'adjustment' || tx.kind === 'reversal' || tx.source === 'commitment')
+  );
 
   async function handleSave() {
-    if (!token || !tx) return;
+    if (saving || !token || !tx || isReadOnly) return;
     setError(null);
-    const parsed = Number.parseFloat(amountText.replace(/,/g, ''));
-    const pesewas = Math.round(parsed * 100);
-    if (!Number.isFinite(parsed) || pesewas <= 0) {
-      setError('Enter an amount greater than zero.');
+    const pesewas = parseMoneyPesewas(amountText);
+    if (pesewas === null || pesewas <= 0) {
+      setError('Enter a valid amount greater than zero (e.g. 25.00).');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
     if (!accountId) {
       setError('Select an account.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
     if (tx.kind === 'transfer' && (!destinationId || destinationId === accountId)) {
       setError('Choose a different destination account.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
+    }
+    if (tx.kind === 'expense' || tx.kind === 'transfer') {
+      const sourceAccount = accounts.find((a) => a.id === accountId);
+      if (sourceAccount) {
+        const origEffect = tx.effects.find((e) => e.accountId === accountId && e.signedPesewas < 0);
+        const effectiveAvailable =
+          sourceAccount.balancePesewas + (origEffect ? Math.abs(origEffect.signedPesewas) : 0);
+        if (pesewas > effectiveAvailable) {
+          setError(`Insufficient balance in ${sourceAccount.name} (${formatGHS(effectiveAvailable)} available).`);
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          return;
+        }
+      }
     }
 
     setSaving(true);
@@ -92,19 +128,21 @@ export default function TransactionDetailScreen() {
       router.back();
     } catch (e) {
       setError(e instanceof ApiError ? e.code.replace(/_/g, ' ') : 'Could not update transaction');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {
       setSaving(false);
     }
   }
 
   function handleDelete() {
-    if (!token || !tx) return;
+    if (saving || !token || !tx || isReadOnly) return;
     Alert.alert('Delete transaction?', 'This removes the transaction and updates your account balance.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
+          if (saving) return;
           setSaving(true);
           try {
             await api.deleteTransaction(token, tx.id);
@@ -119,23 +157,70 @@ export default function TransactionDetailScreen() {
     ]);
   }
 
+  function handleReverse() {
+    if (saving || !token || !tx || tx.kind === 'reversal') return;
+    const isCommitment = tx.source === 'commitment';
+    Alert.alert(
+      isCommitment ? 'Reverse & reopen?' : 'Reverse transaction?',
+      isCommitment
+        ? 'This posts a reversal entry to restore your balance and reopens the scheduled item so you can confirm it on the right account. Your ledger history stays intact.'
+        : 'This posts an opposite reversal entry to restore your balance while preserving full ledger history.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: isCommitment ? 'Reverse & reopen' : 'Post reversal',
+          style: 'destructive',
+          onPress: async () => {
+            if (saving) return;
+            setSaving(true);
+            setError(null);
+            try {
+              await api.reverseTransaction(token, tx.id, {
+                requestId: newRequestId(),
+                reopenCommitment: isCommitment,
+              });
+              await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              await refresh();
+              router.back();
+            } catch (e) {
+              setError(e instanceof ApiError ? e.code.replace(/_/g, ' ') : 'Could not reverse transaction');
+              setSaving(false);
+            }
+          },
+        },
+      ]
+    );
+  }
+
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: colors.canvas }}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 24) }]}
       >
-        <ModalHeader title="Edit transaction" subtitle={tx ? `${tx.kind} · ${tx.financialDate.slice(0, 10)}` : ''} />
+        <ModalHeader title={isReadOnly ? 'Transaction details' : 'Edit transaction'} subtitle={tx ? `${tx.kind} · ${tx.financialDate.slice(0, 10)}` : ''} />
 
         {loading ? (
           <ActivityIndicator size="large" color={colors.strong} style={{ marginTop: 32 }} />
         ) : tx ? (
           <>
-            <SurfaceCard style={{ padding: 18, gap: 6, borderColor: colors.strong, borderWidth: 1.5 }}>
+            {isReadOnly ? (
+              <View style={[styles.errBox, { backgroundColor: colors.infoSoft }]}>
+                <MaterialIcons name="lock-outline" size={18} color={colors.info} />
+                <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.info, flex: 1 }}>
+                  {tx.source === 'commitment'
+                    ? 'Transactions posted from scheduled commitments are read-only to preserve your ledger history.'
+                    : `This ${tx.kind} entry is part of your auditable ledger trail and cannot be edited or deleted.`}
+                </Text>
+              </View>
+            ) : null}
+
+            <SurfaceCard style={{ width: '100%', padding: 18, gap: 6, borderColor: colors.strong, borderWidth: 1.5 }}>
               <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: colors.inkMuted }}>Amount (GH₵)</Text>
               <TextInput
                 value={amountText}
                 onChangeText={setAmountText}
+                editable={!isReadOnly}
                 keyboardType="decimal-pad"
                 style={{ fontFamily: fonts.bold, fontSize: 34, color: colors.ink, fontVariant: ['tabular-nums'] }}
               />
@@ -148,7 +233,12 @@ export default function TransactionDetailScreen() {
                 return (
                   <PressScale
                     key={acc.id}
-                    onPress={() => setAccountId(acc.id)}
+                    disabled={isReadOnly}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setError(null);
+                      setAccountId(acc.id);
+                    }}
                     style={[
                       styles.chip,
                       {
@@ -174,7 +264,12 @@ export default function TransactionDetailScreen() {
                       return (
                         <PressScale
                           key={acc.id}
-                          onPress={() => setDestinationId(acc.id)}
+                          disabled={isReadOnly}
+                          onPress={() => {
+                            void Haptics.selectionAsync();
+                            setError(null);
+                            setDestinationId(acc.id);
+                          }}
                           style={[
                             styles.chip,
                             {
@@ -198,7 +293,12 @@ export default function TransactionDetailScreen() {
                     return (
                       <PressScale
                         key={cat}
-                        onPress={() => setCategory(cat)}
+                        disabled={isReadOnly}
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          setError(null);
+                          setCategory(cat);
+                        }}
                         style={[
                           styles.chip,
                           {
@@ -215,14 +315,21 @@ export default function TransactionDetailScreen() {
               </>
             )}
 
-            <SurfaceCard>
-              <CalendarDateField label="Date" value={financialDate} onChange={setFinancialDate} />
+            <SurfaceCard style={{ width: '100%' }}>
+              <CalendarDateField
+                label="Date"
+                value={financialDate}
+                onChange={(d) => {
+                  if (!isReadOnly) setFinancialDate(d);
+                }}
+              />
               <View style={{ height: 1, backgroundColor: colors.divider }} />
               <View style={{ padding: 16, gap: 4 }}>
                 <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: colors.inkSubtle }}>Note</Text>
                 <TextInput
                   value={note}
                   onChangeText={setNote}
+                  editable={!isReadOnly}
                   placeholder="Optional note"
                   placeholderTextColor={colors.inkSubtle}
                   style={{ fontFamily: fonts.regular, fontSize: 15, color: colors.ink }}
@@ -237,12 +344,42 @@ export default function TransactionDetailScreen() {
               </View>
             ) : null}
 
-            <View style={{ gap: 10, marginTop: 8 }}>
-              <PrimaryButton label="Save changes" icon="check" loading={saving} onPress={handleSave} />
-              <SecondaryButton label="Delete transaction" icon="delete-outline" onPress={handleDelete} />
-            </View>
+            {!isReadOnly ? (
+              <View style={{ width: '100%', gap: 10, marginTop: 8 }}>
+                <PrimaryButton label="Save changes" icon="check" loading={saving} onPress={handleSave} />
+                <SecondaryButton label="Delete transaction" icon="delete-outline" disabled={saving} onPress={handleDelete} />
+              </View>
+            ) : tx.kind !== 'reversal' ? (
+              <View style={{ width: '100%', gap: 10, marginTop: 8 }}>
+                <SecondaryButton
+                  label={tx.source === 'commitment' ? 'Reverse & reopen commitment' : 'Post reversal entry'}
+                  icon="undo"
+                  disabled={saving}
+                  onPress={handleReverse}
+                />
+              </View>
+            ) : null}
           </>
-        ) : null}
+        ) : (
+          <SurfaceCard style={{ padding: 20, gap: 12, marginTop: 16 }}>
+            <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: colors.ink }}>
+              {error || 'Transaction not found'}
+            </Text>
+            <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: colors.inkMuted }}>
+              Could not load this transaction. Check your connection and try again.
+            </Text>
+            <SecondaryButton
+              label="Retry"
+              icon="refresh"
+              onPress={() => {
+                if (!id) return;
+                setLoading(true);
+                setError(null);
+                fetchTransaction(id);
+              }}
+            />
+          </SurfaceCard>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -251,7 +388,7 @@ export default function TransactionDetailScreen() {
 const styles = StyleSheet.create({
   scroll: { paddingHorizontal: 20, gap: 14 },
   label: { fontFamily: fonts.semiBold, fontSize: 12, marginTop: 4 },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { height: 38, paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  errBox: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 14 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, width: '100%' },
+  chip: { flexGrow: 1, minWidth: '28%', height: 38, paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  errBox: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 14 },
 });

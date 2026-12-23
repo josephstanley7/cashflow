@@ -1,9 +1,9 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { Link, useRouter, type Href } from 'expo-router';
-import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { useRouter, type Href } from 'expo-router';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, Text, View, type AccessibilityState, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '@/data/session';
 import { fonts } from '@/theme/tokens';
@@ -16,7 +16,10 @@ export function PressScale({
   disabled,
   style,
   accessibilityLabel,
+  accessibilityHint,
   accessibilityRole = 'button',
+  accessibilityState,
+  accessibilityBusy = false,
   haptic = false,
 }: {
   children: React.ReactNode;
@@ -24,7 +27,10 @@ export function PressScale({
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
-  accessibilityRole?: 'button' | 'tab';
+  accessibilityHint?: string;
+  accessibilityRole?: 'button' | 'tab' | 'checkbox';
+  accessibilityState?: AccessibilityState;
+  accessibilityBusy?: boolean;
   haptic?: boolean;
 }) {
   const reduced = useReducedMotion();
@@ -42,7 +48,8 @@ export function PressScale({
       disabled={disabled}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: Boolean(disabled) }}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: Boolean(disabled), busy: accessibilityBusy, ...accessibilityState }}
       hitSlop={4}
       style={outerFlex}
       onPressIn={() => {
@@ -71,27 +78,37 @@ export function PrimaryButton({
   onPress,
   disabled,
   loading,
+  accessibilityHint,
 }: {
   label: string;
   icon?: keyof typeof MaterialIcons.glyphMap;
   onPress: () => void;
   disabled?: boolean;
   loading?: boolean;
+  accessibilityHint?: string;
 }) {
-  const { colors } = useSession();
+  const { colors, themeMode } = useSession();
   const isBlocked = Boolean(disabled || loading);
+  const activeBorder = themeMode === 'dark' ? '#336D56' : colors.strong;
   return (
     <PressScale
       disabled={isBlocked}
       onPress={onPress}
       haptic
+      accessibilityLabel={loading ? `${label}, loading` : label}
+      accessibilityHint={accessibilityHint}
+      accessibilityBusy={Boolean(loading)}
       style={[
         styles.primaryBtn,
-        { backgroundColor: isBlocked ? colors.disabledBg : colors.strong },
+        {
+          backgroundColor: isBlocked ? colors.disabledBg : colors.strong,
+          borderColor: isBlocked ? colors.disabledBg : activeBorder,
+          borderWidth: 1,
+        },
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={colors.inverse} />
+        <ActivityIndicator color="#FFFFFF" />
       ) : (
         <>
           {icon ? <MaterialIcons name={icon} size={20} color={isBlocked ? colors.disabledText : '#FFFFFF'} /> : null}
@@ -106,19 +123,27 @@ export function SecondaryButton({
   label,
   icon,
   onPress,
+  disabled,
+  accessibilityHint,
 }: {
   label: string;
   icon?: keyof typeof MaterialIcons.glyphMap;
   onPress: () => void;
+  disabled?: boolean;
+  accessibilityHint?: string;
 }) {
-  const { colors } = useSession();
+  const { colors, themeMode } = useSession();
+  const borderColor = themeMode === 'dark' ? '#336D56' : colors.border;
   return (
     <PressScale
+      disabled={disabled}
       onPress={onPress}
-      style={[styles.secondaryBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+      accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
+      style={[styles.secondaryBtn, { backgroundColor: colors.surface, borderColor, opacity: disabled ? 0.55 : 1 }]}
     >
-      {icon ? <MaterialIcons name={icon} size={18} color={colors.ink} /> : null}
-      <Text style={[styles.secondaryBtnText, { color: colors.ink }]}>{label}</Text>
+      {icon ? <MaterialIcons name={icon} size={18} color={disabled ? colors.disabledText : colors.ink} /> : null}
+      <Text style={[styles.secondaryBtnText, { color: disabled ? colors.disabledText : colors.ink }]}>{label}</Text>
     </PressScale>
   );
 }
@@ -192,6 +217,19 @@ export function ModalHeader({
   );
 }
 
+/** Soft ease-out fade used when a tab screen first appears; identical on Android and iOS. */
+export function TabFade({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  const reduced = useReducedMotion();
+  return (
+    <Animated.View
+      entering={reduced ? FadeIn.duration(120) : FadeIn.duration(420).easing(EASE_OUT)}
+      style={style}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 const tabs: { key: string; href: Href; label: string; icon: keyof typeof MaterialIcons.glyphMap }[] = [
   { key: 'today', href: '/', label: 'Today', icon: 'home' },
   { key: 'accounts', href: '/accounts', label: 'Accounts', icon: 'account-balance-wallet' },
@@ -201,48 +239,92 @@ const tabs: { key: string; href: Href; label: string; icon: keyof typeof Materia
 ];
 
 export function BottomNav({ active }: { active: 'today' | 'accounts' | 'upcoming' | 'activity' | 'profile' }) {
-  const { colors } = useSession();
+  const router = useRouter();
+  const { colors, themeMode } = useSession();
   const insets = useSafeAreaInsets();
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  if (keyboardVisible) return null;
+
+  const pillBg = themeMode === 'dark' ? 'rgba(14, 36, 28, 0.78)' : 'rgba(255, 255, 255, 0.78)';
+  const pillBorder = themeMode === 'dark' ? 'rgba(104, 196, 149, 0.22)' : 'rgba(15, 47, 35, 0.12)';
+  const activePillBg = themeMode === 'dark' ? 'rgba(30, 70, 55, 0.90)' : 'rgba(220, 234, 223, 0.92)';
+  const activePillBorder = themeMode === 'dark' ? 'rgba(104, 196, 149, 0.35)' : 'rgba(15, 47, 35, 0.14)';
 
   return (
     <View
-      accessibilityRole="tablist"
+      pointerEvents="box-none"
       style={[
-        styles.bottomNav,
+        styles.navDock,
         {
-          backgroundColor: colors.navBg,
-          borderTopColor: colors.border,
-          paddingBottom: Math.max(insets.bottom, 10),
+          paddingBottom: insets.bottom > 0 ? insets.bottom : 8,
         },
       ]}
     >
-      {tabs.map((tab) => {
-        const isActive = tab.key === active;
-        return (
-          <Link key={tab.key} href={tab.href} asChild>
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: isActive }}
-              style={styles.navItem}
-            >
-              <View style={[styles.navPill, { backgroundColor: isActive ? colors.navPill : 'transparent' }]}>
-                <MaterialIcons name={tab.icon} size={21} color={isActive ? colors.ink : colors.inkSubtle} />
-              </View>
-              <Text
-                style={[
-                  styles.navLabel,
-                  {
-                    color: isActive ? colors.ink : colors.inkSubtle,
-                    fontFamily: isActive ? fonts.bold : fonts.medium,
-                  },
-                ]}
+      <View
+        accessibilityRole="tablist"
+        style={[
+          styles.bottomNav,
+          {
+            backgroundColor: pillBg,
+            borderColor: pillBorder,
+            shadowOpacity: themeMode === 'dark' ? 0.32 : 0.1,
+          },
+        ]}
+      >
+        {tabs.map((tab) => {
+          const isActive = tab.key === active;
+          return (
+            <View key={tab.key} style={[styles.navSlot, isActive && styles.navSlotActive]}>
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityLabel={tab.label}
+                accessibilityState={{ selected: isActive }}
+                onPress={() => {
+                  if (!isActive) {
+                    void Haptics.selectionAsync();
+                    router.replace(tab.href);
+                  }
+                }}
+                style={styles.navPressable}
               >
-                {tab.label}
-              </Text>
-            </Pressable>
-          </Link>
-        );
-      })}
+                <View
+                  style={[
+                    styles.navItem,
+                    isActive && {
+                      backgroundColor: activePillBg,
+                      borderColor: activePillBorder,
+                      borderWidth: 1,
+                    },
+                  ]}
+                >
+                  {isActive ? (
+                    <>
+                      <MaterialIcons name={tab.icon} size={20} color={colors.ink} />
+                      <Text numberOfLines={1} style={[styles.navLabel, { color: colors.ink, fontFamily: fonts.bold }]}>
+                        {tab.label}
+                      </Text>
+                    </>
+                  ) : (
+                    <MaterialIcons name={tab.icon} size={23} color={colors.inkMuted} />
+                  )}
+                </View>
+              </Pressable>
+            </View>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -320,27 +402,48 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 1,
   },
+  navDock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 14,
+    paddingTop: 6,
+  },
   bottomNav: {
     flexDirection: 'row',
-    borderTopWidth: 1,
-    paddingTop: 8,
-    paddingHorizontal: 8,
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
+    padding: 5,
+    gap: 2,
+    shadowColor: '#000000',
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
+  },
+  navSlot: {
+    flex: 1,
+    alignItems: 'stretch',
+  },
+  navSlotActive: {
+    flex: 1.55,
+  },
+  navPressable: {
+    width: '100%',
   },
   navItem: {
-    flex: 1,
-    minHeight: 54,
+    width: '100%',
+    minHeight: 48,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-  },
-  navPill: {
-    width: 52,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    gap: 2,
   },
   navLabel: {
-    fontSize: 11,
+    fontSize: 10.5,
+    letterSpacing: -0.1,
   },
 });

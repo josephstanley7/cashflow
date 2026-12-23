@@ -1,6 +1,6 @@
-import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ModalHeader, PrimaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
 import { api, ApiError } from '@/data/api';
@@ -16,8 +16,16 @@ export default function ResetPasswordScreen() {
   const [confirm, setConfirm] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   async function submit() {
+    if (busy) return;
     const oneTimeToken = Array.isArray(recoveryToken) ? recoveryToken[0] : recoveryToken;
     setMessage('');
     if (!oneTimeToken) { setMessage('This recovery link is missing its token. Request a new email.'); return; }
@@ -27,7 +35,7 @@ export default function ResetPasswordScreen() {
     try {
       await api.completePasswordRecovery(oneTimeToken, password);
       setMessage('Password updated. Sign in with your new password.');
-      setTimeout(() => router.replace('/onboarding'), 900);
+      redirectTimerRef.current = setTimeout(() => router.replace('/onboarding'), 900);
     } catch (error) {
       setMessage(error instanceof ApiError && error.code === 'recovery_link_invalid_or_expired'
         ? 'This recovery link has expired or was already used. Request a new email.'

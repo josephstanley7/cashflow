@@ -1,4 +1,5 @@
 export type ThemeMode = 'light' | 'dark';
+export type ThemePreference = 'system' | ThemeMode;
 
 export const palettes = {
   light: {

@@ -1,6 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import Animated, { FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ModalHeader, PressScale, SurfaceCard } from '@/components/ui/CraftedPrimitives';
 import { getCategories, saveCategories, type CategoryItem } from '@/data/cache';
@@ -9,11 +10,13 @@ import { fonts } from '@/theme/tokens';
 
 export default function ManageCategoriesScreen() {
   const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
   const { colors } = useSession();
 
   const [kind, setKind] = useState<'expense' | 'income'>('expense');
   const [items, setItems] = useState<CategoryItem[]>([]);
   const [newName, setNewName] = useState('');
+  const [newIsSub, setNewIsSub] = useState(false);
 
   useEffect(() => {
     void getCategories(kind).then(setItems);
@@ -31,8 +34,16 @@ export default function ManageCategoriesScreen() {
       setNewName('');
       return;
     }
-    await persist([...items, { name: trimmed, archived: false, isDefault: false }]);
+    await persist([
+      ...items,
+      { name: trimmed, archived: false, isDefault: false, ...(kind === 'expense' ? { isSubscription: newIsSub } : {}) },
+    ]);
     setNewName('');
+    setNewIsSub(false);
+  }
+
+  async function toggleSubscription(name: string) {
+    await persist(items.map((i) => (i.name === name ? { ...i, isSubscription: !i.isSubscription } : i)));
   }
 
   async function toggleArchive(name: string) {
@@ -68,23 +79,46 @@ export default function ManageCategoriesScreen() {
         })}
       </View>
 
-      <SurfaceCard style={{ padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <TextInput
-          value={newName}
-          onChangeText={setNewName}
-          placeholder={kind === 'expense' ? 'New expense category...' : 'New income category...'}
-          placeholderTextColor={colors.inkSubtle}
-          style={{ flex: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.ink }}
-        />
-        <PressScale onPress={() => void handleAdd()} style={[styles.addBtn, { backgroundColor: colors.strong }]}>
-          <MaterialIcons name="add" size={18} color="#FFFFFF" />
-          <Text style={{ fontFamily: fonts.semiBold, fontSize: 13, color: '#FFFFFF' }}>Add</Text>
-        </PressScale>
+      <SurfaceCard style={{ padding: 12, gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <TextInput
+            value={newName}
+            onChangeText={setNewName}
+            placeholder={kind === 'expense' ? 'New expense or subscription...' : 'New income category...'}
+            placeholderTextColor={colors.inkSubtle}
+            style={{ flex: 1, fontFamily: fonts.medium, fontSize: 15, color: colors.ink }}
+          />
+          <PressScale onPress={() => void handleAdd()} style={[styles.addBtn, { backgroundColor: colors.strong }]}>
+            <MaterialIcons name="add" size={18} color="#FFFFFF" />
+            <Text style={{ fontFamily: fonts.semiBold, fontSize: 13, color: '#FFFFFF' }}>Add</Text>
+          </PressScale>
+        </View>
+        {kind === 'expense' ? (
+          <PressScale
+            onPress={() => setNewIsSub((v) => !v)}
+            style={[
+              styles.subToggle,
+              {
+                backgroundColor: newIsSub ? colors.infoSoft : colors.soft,
+                borderColor: newIsSub ? colors.info : colors.border,
+              },
+            ]}
+          >
+            <MaterialIcons name="repeat" size={15} color={newIsSub ? colors.info : colors.inkMuted} />
+            <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: newIsSub ? colors.info : colors.inkMuted }}>
+              {newIsSub ? 'Monthly subscription (enabled)' : 'Mark as monthly subscription'}
+            </Text>
+          </PressScale>
+        ) : null}
       </SurfaceCard>
 
       <SurfaceCard>
         {items.map((item, idx) => (
-          <View key={item.name}>
+          <Animated.View
+            key={item.name}
+            exiting={reduced ? undefined : FadeOut.duration(160)}
+            layout={reduced ? undefined : LinearTransition.duration(220)}
+          >
             <View style={styles.row}>
               <View style={{ flex: 1 }}>
                 <Text
@@ -97,11 +131,26 @@ export default function ManageCategoriesScreen() {
                 >
                   {item.name}
                 </Text>
-                <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>
-                  {item.archived ? 'Archived · Hidden in picker' : item.isDefault ? 'Default' : 'Custom'}
+                <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: item.isSubscription ? colors.info : colors.inkMuted }}>
+                  {item.archived
+                    ? 'Archived · Hidden in picker'
+                    : item.isSubscription
+                      ? 'Monthly subscription'
+                      : item.isDefault
+                        ? 'Default'
+                        : 'Custom'}
                 </Text>
               </View>
               <View style={{ flexDirection: 'row', gap: 8 }}>
+                {kind === 'expense' ? (
+                  <PressScale
+                    onPress={() => void toggleSubscription(item.name)}
+                    accessibilityLabel={item.isSubscription ? `Unmark ${item.name} as subscription` : `Mark ${item.name} as subscription`}
+                    style={[styles.iconBtn, { backgroundColor: item.isSubscription ? colors.infoSoft : colors.soft }]}
+                  >
+                    <MaterialIcons name="repeat" size={18} color={item.isSubscription ? colors.info : colors.inkMuted} />
+                  </PressScale>
+                ) : null}
                 <PressScale
                   onPress={() => void toggleArchive(item.name)}
                   accessibilityLabel={item.archived ? `Restore ${item.name}` : `Archive ${item.name}`}
@@ -121,7 +170,7 @@ export default function ManageCategoriesScreen() {
               </View>
             </View>
             {idx < items.length - 1 ? <View style={{ height: 1, backgroundColor: colors.divider }} /> : null}
-          </View>
+          </Animated.View>
         ))}
       </SurfaceCard>
     </ScrollView>
@@ -133,6 +182,7 @@ const styles = StyleSheet.create({
   segWrap: { flexDirection: 'row', height: 44, padding: 4, borderRadius: 12, gap: 4 },
   segBtn: { flex: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   addBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 38, paddingHorizontal: 14, borderRadius: 10 },
+  subToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 9, borderWidth: 1 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 13, gap: 12 },
   iconBtn: { width: 38, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
 });

@@ -229,5 +229,65 @@ describe('Cashflow Neon Ledger API', () => {
 
     const finalSummary = await req('/api/summary', {}, tokenA);
     assert.equal(finalSummary.data.confirmedPesewas, 415000);
+
+    // 8. Monthly subscription: reserves without deducting, supports snooze, unpaid (0 deduction + next month), and paid (deducts + next month)
+    const sub = await req(
+      '/api/commitments',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          requestId: crypto.randomUUID(),
+          kind: 'subscription',
+          title: 'Netflix',
+          amountPesewas: 15000,
+          dueDate: '2026-12-20',
+          recurrence: 'monthly',
+          defaultAccountId: acc1.data.id,
+        }),
+      },
+      tokenA
+    );
+    assert.equal(sub.status, 201);
+
+    const subSummary = await req('/api/summary', {}, tokenA);
+    assert.equal(subSummary.data.confirmedPesewas, 415000);
+    assert.equal(subSummary.data.reservedPesewas, 80000); // 65000 bill + 15000 subscription
+
+    const snoozed = await req(
+      `/api/commitments/${sub.data.id}/snooze`,
+      { method: 'POST', body: JSON.stringify({ days: 2 }) },
+      tokenA
+    );
+    assert.equal(snoozed.status, 200);
+    assert.ok(snoozed.data.snoozedUntil);
+
+    const unpaid = await req(
+      `/api/commitments/${sub.data.id}/unpaid`,
+      { method: 'POST', body: JSON.stringify({ requestId: crypto.randomUUID() }) },
+      tokenA
+    );
+    assert.equal(unpaid.status, 201);
+    const nextSubId = unpaid.data.id;
+    assert.notEqual(nextSubId, sub.data.id);
+
+    const afterUnpaid = await req('/api/summary', {}, tokenA);
+    assert.equal(afterUnpaid.data.confirmedPesewas, 415000); // 0 deducted when unpaid
+    const nextPending = afterUnpaid.data.pendingCommitments.find((c: { id: string }) => c.id === nextSubId);
+    assert.ok(nextPending);
+    assert.equal(nextPending.dueDate, '2027-01-20');
+
+    const paid = await req(
+      `/api/commitments/${nextSubId}/confirm`,
+      { method: 'POST', body: JSON.stringify({ requestId: crypto.randomUUID(), accountId: acc1.data.id }) },
+      tokenA
+    );
+    assert.equal(paid.status, 201);
+
+    const afterPaid = await req('/api/summary', {}, tokenA);
+    assert.equal(afterPaid.data.confirmedPesewas, 400000); // 415000 - 15000
+    const febSub = afterPaid.data.pendingCommitments.find(
+      (c: { kind: string; dueDate: string }) => c.kind === 'subscription' && c.dueDate === '2027-02-20'
+    );
+    assert.ok(febSub);
   });
 });

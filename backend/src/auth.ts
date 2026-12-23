@@ -3,10 +3,21 @@ import { promisify } from 'node:util';
 import type { Context, Next } from 'hono';
 
 const scrypt = promisify(crypto.scrypt);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const AUTH_SECRET =
-  process.env.CASHFLOW_AUTH_SECRET ||
-  crypto.createHash('sha256').update(process.env.DATABASE_URL || 'cashflow-dev-secret').digest('hex');
+export function getAuthSecret(): string {
+  const secret = process.env.CASHFLOW_AUTH_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    if (!secret || secret.length < 32) {
+      throw new Error('CASHFLOW_AUTH_SECRET must be at least 32 characters in production');
+    }
+    return secret;
+  }
+  if (secret && secret.length > 0) {
+    return secret;
+  }
+  return crypto.createHash('sha256').update(process.env.DATABASE_URL || 'cashflow-dev-secret').digest('hex');
+}
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -27,7 +38,7 @@ export function signToken(userId: string, ttlSeconds = 60 * 60 * 24 * 30, sessio
   const payload = Buffer.from(
     JSON.stringify({ sub: userId, exp: Math.floor(Date.now() / 1000) + ttlSeconds, ver: sessionVersion })
   ).toString('base64url');
-  const sig = crypto.createHmac('sha256', AUTH_SECRET).update(payload).digest('base64url');
+  const sig = crypto.createHmac('sha256', getAuthSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
@@ -35,7 +46,7 @@ export function verifyToken(token: string): { userId: string; sessionVersion: nu
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', AUTH_SECRET).update(payload).digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', getAuthSecret()).update(payload).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expectedSig);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
@@ -59,7 +70,7 @@ export async function requireAuth(c: Context<AuthEnv>, next: Next) {
   const header = c.req.header('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   const verified = verifyToken(token);
-  if (!verified) {
+  if (!verified || !UUID_RE.test(verified.userId)) {
     return c.json({ error: 'unauthenticated' }, 401);
   }
   const { pool } = await import('./db.js');

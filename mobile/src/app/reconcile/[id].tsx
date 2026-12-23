@@ -1,12 +1,20 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ModalHeader, PrimaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { ModalHeader, PrimaryButton, SecondaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
 import { api, ApiError } from '@/data/api';
 import { useSession } from '@/data/session';
 import { fonts, formatGHS, newRequestId } from '@/theme/tokens';
+
+function parseMoneyPesewas(raw: string): number | null {
+  const normalized = raw.trim().replace(/,/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null;
+  const [whole, frac = ''] = normalized.split('.');
+  const pesewas = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+  return Number.isSafeInteger(pesewas) ? pesewas : null;
+}
 
 export default function ReconcileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -14,30 +22,37 @@ export default function ReconcileScreen() {
   const insets = useSafeAreaInsets();
   const { token, summary, colors, refresh } = useSession();
 
-  const account = summary?.accounts.find((a) => a.id === id) ?? summary?.accounts[0];
+  const account = summary?.accounts.find((a) => a.id === id);
   const recorded = account?.balancePesewas ?? 0;
 
-  const [observedText, setObservedText] = useState((recorded / 100).toFixed(2));
+  const [observedText, setObservedText] = useState(() => (account ? (account.balancePesewas / 100).toFixed(2) : ''));
+  const hasEditedRef = useRef(false);
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const parsed = Number.parseFloat(observedText.replace(/,/g, ''));
-  const observedPesewas = Number.isFinite(parsed) ? Math.round(parsed * 100) : recorded;
+  useEffect(() => {
+    if (account && !hasEditedRef.current) {
+      setObservedText((account.balancePesewas / 100).toFixed(2));
+    }
+  }, [account]);
+
+  const parsedPesewas = parseMoneyPesewas(observedText);
+  const observedPesewas = parsedPesewas ?? recorded;
   const diff = observedPesewas - recorded;
 
   async function handleReconcile() {
-    if (!token || !account) return;
+    if (loading || !token || !account) return;
     setError(null);
-    if (!Number.isFinite(parsed)) {
-      setError('Enter your actual balance.');
+    if (parsedPesewas === null || parsedPesewas < 0) {
+      setError('Enter a valid non-negative balance (e.g. 0.00).');
       return;
     }
     setLoading(true);
     try {
       await api.reconcileAccount(token, account.id, {
         requestId: newRequestId(),
-        observedPesewas,
+        observedPesewas: parsedPesewas,
         reason: reason.trim() || 'Manual balance reconciliation',
       });
       await refresh();
@@ -49,20 +64,41 @@ export default function ReconcileScreen() {
     }
   }
 
+  if (!account) {
+    return (
+      <ScrollView
+        style={{ flex: 1, backgroundColor: colors.canvas }}
+        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 12 }]}
+      >
+        <ModalHeader title="Reconcile account" />
+        <SurfaceCard style={{ padding: 20, gap: 12 }}>
+          <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: colors.ink }}>Account not found</Text>
+          <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: colors.inkMuted }}>
+            This account could not be found. It may have been removed or your accounts are still loading.
+          </Text>
+          <SecondaryButton label="Go back" onPress={() => router.back()} />
+        </SurfaceCard>
+      </ScrollView>
+    );
+  }
+
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: colors.canvas }}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: colors.canvas }}>
       <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 12 }]}>
-        <ModalHeader title="Reconcile account" subtitle={account?.name || 'Account'} />
+        <ModalHeader title="Reconcile account" subtitle={account.name} />
 
         <SurfaceCard style={{ padding: 18, gap: 6, borderColor: colors.strong, borderWidth: 1.5 }}>
           <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: colors.inkMuted }}>
-            Actual {account?.name || 'account'} balance right now
+            Actual {account.name} balance right now
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
             <Text style={{ fontFamily: fonts.bold, fontSize: 20, color: colors.inkMuted }}>GH₵</Text>
             <TextInput
               value={observedText}
-              onChangeText={setObservedText}
+              onChangeText={(text) => {
+                hasEditedRef.current = true;
+                setObservedText(text);
+              }}
               keyboardType="decimal-pad"
               style={{ flex: 1, fontFamily: fonts.bold, fontSize: 34, color: colors.ink, fontVariant: ['tabular-nums'] }}
             />

@@ -3,7 +3,8 @@ import { Redirect, useRouter } from 'expo-router';
 import React from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BottomNav, PressScale, ScreenHeader, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { BottomNav, TabFade, PressScale, ScreenHeader, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { OdometerText } from '@/components/ui/MotionPrimitives';
 import { useSession } from '@/data/session';
 import { fonts, formatGHS } from '@/theme/tokens';
 
@@ -27,6 +28,7 @@ export default function AccountsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+      <TabFade style={{ flex: 1 }}>
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 12 }]}
         refreshControl={
@@ -34,8 +36,11 @@ export default function AccountsScreen() {
             refreshing={refreshing}
             onRefresh={async () => {
               setRefreshing(true);
-              await refresh();
-              setRefreshing(false);
+              try {
+                await refresh();
+              } finally {
+                setRefreshing(false);
+              }
             }}
           />
         }
@@ -70,9 +75,10 @@ export default function AccountsScreen() {
 
         <SurfaceCard style={{ padding: 18, gap: 10 }}>
           <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.inkMuted }}>Combined confirmed balance</Text>
-          <Text style={{ fontFamily: fonts.bold, fontSize: 32, letterSpacing: -0.9, color: colors.ink, fontVariant: ['tabular-nums'] }}>
-            {formatGHS(summary?.confirmedPesewas ?? 0)}
-          </Text>
+          <OdometerText
+            value={formatGHS(summary?.confirmedPesewas ?? 0)}
+            style={{ fontFamily: fonts.bold, fontSize: 32, letterSpacing: -0.9, color: colors.ink, fontVariant: ['tabular-nums'] }}
+          />
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkSubtle }}>
               Includes Susu · Derived from ledger
@@ -142,13 +148,14 @@ export default function AccountsScreen() {
           </PressScale>
         </SurfaceCard>
       </ScrollView>
+      </TabFade>
       <BottomNav active="accounts" />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 20, paddingBottom: 24, gap: 16 },
+  scroll: { paddingHorizontal: 20, paddingBottom: 112, gap: 16 },
   addBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 14, borderRadius: 12 },
   alertCard: { padding: 16, borderRadius: 18, borderWidth: 1, gap: 6 },
   reconcileChip: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 30, paddingHorizontal: 10, borderRadius: 9 },

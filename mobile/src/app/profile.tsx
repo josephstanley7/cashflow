@@ -1,12 +1,15 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { Redirect, useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Redirect, useFocusEffect, useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BottomNav, PressScale, ScreenHeader, SecondaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { PinSetupModal } from '@/components/ui/AppLockScreen';
+import { BottomNav, TabFade, PressScale, ScreenHeader, SecondaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { useToast } from '@/components/ui/MotionPrimitives';
 import { api } from '@/data/api';
+import { authenticateBiometric, getBiometricSupport, setBiometricsPreference, type BiometricSupport } from '@/data/app-lock';
 import { useSession } from '@/data/session';
 import { clearReminders, getReminderPermission, getReminderPreference, requestReminderPermission, saveReminderPreference, syncReminders } from '@/data/reminders';
 import { fonts } from '@/theme/tokens';
@@ -30,11 +33,18 @@ function getInitials(name?: string): string {
 export default function ProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { ready, token, user, summary, colors, themeMode, toggleTheme, signOut } = useSession();
+  const { ready, token, user, summary, colors, themeMode, themePreference, hasPinLock, biometricsEnabled, refreshLockState, toggleTheme, startTour, signOut } = useSession();
+  const [pinModalMode, setPinModalMode] = useState<'setup' | 'change' | 'disable' | null>(null);
+  const [bioSupport, setBioSupport] = useState<BiometricSupport>({ available: false, enrolled: false, label: 'Biometrics' });
+  const [bioBusy, setBioBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const { showToast } = useToast();
+  const themeSwitchRef = useRef<React.ComponentRef<typeof View>>(null);
   const [remindersEnabled, setRemindersEnabled] = useState(false);
   const [reminderBusy, setReminderBusy] = useState(false);
+  const [reminderPermissionDenied, setReminderPermissionDenied] = useState(false);
   const [reminderStatus, setReminderStatus] = useState('Remind me at 9:00 on the due date');
+  const activeUserRef = useRef<string | undefined>(undefined);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteReason, setDeleteReason] = useState<string>('');
   const [deleteDetails, setDeleteDetails] = useState('');
@@ -44,47 +54,130 @@ export default function ProfileScreen() {
   const holdProgress = useSharedValue(0);
 
   const holdFillStyle = useAnimatedStyle(() => ({
-    width: `${holdProgress.value * 100}%`,
+    width: `${holdProgress.get() * 100}%`,
   }));
   const userId = user?.id;
 
+  const loadReminderState = useCallback(async (uid: string | undefined) => {
+    if (!uid) {
+      setRemindersEnabled(false);
+      setReminderPermissionDenied(false);
+      setReminderStatus('Remind me at 9:00 on the due date');
+      return;
+    }
+    try {
+      const [preference, granted] = await Promise.all([getReminderPreference(uid), getReminderPermission()]);
+      if (activeUserRef.current !== uid) return;
+      const active = preference.enabled && granted;
+      setRemindersEnabled(active);
+      setReminderPermissionDenied(preference.enabled && !granted);
+      if (preference.enabled && !granted) {
+        setReminderStatus('Phone permission is off. Allow notifications in Android settings.');
+      } else if (active) {
+        setReminderStatus(`Reminders set for ${preference.hour}:00 on each upcoming due date.`);
+      } else {
+        setReminderStatus('Reminders are off.');
+      }
+    } catch {
+      if (activeUserRef.current === uid) {
+        setReminderStatus('Could not read reminder settings.');
+      }
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadReminderState(userId);
+    }, [loadReminderState, userId])
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void loadReminderState(userId);
+    });
+    return () => sub.remove();
+  }, [loadReminderState, userId]);
+
+  useEffect(() => {
+    activeUserRef.current = userId;
+  }, [userId]);
+
   useEffect(() => {
     if (!userId) return;
-    void Promise.all([getReminderPreference(userId), getReminderPermission()]).then(([preference, granted]) => {
-      setRemindersEnabled(preference.enabled && granted);
-      if (preference.enabled && !granted) setReminderStatus('Phone permission is off. Enable reminders again to request it.');
-    }).catch(() => setReminderStatus('Could not read reminder settings.'));
+    void getBiometricSupport().then(setBioSupport).catch(() => {});
   }, [userId]);
+
+  useEffect(() => {
+    return () => {
+      cancelAnimation(holdProgress);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (ready && !token) return <Redirect href="/onboarding" />;
 
   async function changeReminders(enabled: boolean) {
-    if (!user || !token || reminderBusy) return;
+    if (!user || reminderBusy) return;
+    const targetUserId = user.id;
     setReminderBusy(true);
     try {
-      if (enabled && !await requestReminderPermission()) {
-        setReminderStatus('Permission denied. Allow Cashflow notifications in Android settings.');
-        return;
-      }
-      const preference = { enabled, hour: 9 };
+      const existingPref = await getReminderPreference(targetUserId);
+      const preference = { enabled, hour: existingPref.hour || 9 };
+
       if (enabled) {
-        const fresh = await api.getCommitments(token);
-        await syncReminders(user.id, fresh.commitments, preference);
+        const granted = await requestReminderPermission();
+        if (activeUserRef.current !== targetUserId) return;
+        if (!granted) {
+          setRemindersEnabled(false);
+          setReminderPermissionDenied(true);
+          setReminderStatus('Permission denied. Allow Cashflow notifications in Android settings.');
+          return;
+        }
+        setReminderPermissionDenied(false);
+        let commitments = summary?.pendingCommitments ?? [];
+        if (token) {
+          try {
+            const fresh = await api.getCommitments(token);
+            commitments = fresh.commitments;
+          } catch {
+            /* Fall back to cached pending commitments when offline. */
+          }
+        }
+        if (activeUserRef.current !== targetUserId) return;
+        const result = await syncReminders(targetUserId, commitments, preference);
+        if (activeUserRef.current !== targetUserId) return;
+        if (result.failedCount > 0 && result.scheduledCount === 0) {
+          setRemindersEnabled(false);
+          setReminderPermissionDenied(true);
+          setReminderStatus('Could not schedule reminders. Check Android notification & alarm settings.');
+          return;
+        }
+        await saveReminderPreference(targetUserId, preference);
+        setRemindersEnabled(true);
+        setReminderStatus(
+          result.scheduledCount > 0
+            ? `${result.scheduledCount} ${result.scheduledCount === 1 ? 'reminder' : 'reminders'} scheduled for ${preference.hour}:00.`
+            : `Reminders on for ${preference.hour}:00 on each upcoming due date.`
+        );
       } else {
         await clearReminders();
+        if (activeUserRef.current !== targetUserId) return;
+        await saveReminderPreference(targetUserId, preference);
+        setRemindersEnabled(false);
+        setReminderPermissionDenied(false);
+        setReminderStatus('Reminders are off.');
       }
-      await saveReminderPreference(user.id, preference);
-      setRemindersEnabled(enabled);
-      setReminderStatus(enabled ? 'Reminders set for 9:00 on each upcoming due date.' : 'Reminders are off.');
     } catch {
-      setReminderStatus('Could not update reminders. Try again when connected.');
+      if (activeUserRef.current === targetUserId) {
+        setReminderStatus('Could not update reminders on this device.');
+      }
     } finally {
       setReminderBusy(false);
     }
   }
 
   async function handleExport() {
-    if (!token) return;
+    if (exporting || !token) return;
     setExporting(true);
     try {
       const data = await api.exportLedger(token);
@@ -92,15 +185,18 @@ export default function ProfileScreen() {
         title: 'Cashflow Ledger Export (GHS)',
         message: JSON.stringify(data, null, 2),
       });
+      showToast('Ledger export ready');
+    } catch {
+      showToast('Could not export ledger', 'error');
     } finally {
       setExporting(false);
     }
   }
 
   function handleDeleteAccount() {
-    if (!token) return;
+    if (deleting || !token) return;
     cancelAnimation(holdProgress);
-    holdProgress.value = 0;
+    holdProgress.set(0);
     setHoldingDelete(false);
     setDeleteReason('');
     setDeleteDetails('');
@@ -113,15 +209,17 @@ export default function ProfileScreen() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setHoldingDelete(true);
     setDeleteError(null);
-    holdProgress.value = 0;
-    holdProgress.value = withTiming(
-      1,
-      { duration: HOLD_DELETE_MS, easing: Easing.linear },
-      (finished) => {
-        if (finished) {
-          runOnJS(completeHoldDelete)();
+    holdProgress.set(0);
+    holdProgress.set(
+      withTiming(
+        1,
+        { duration: HOLD_DELETE_MS, easing: Easing.linear },
+        (finished) => {
+          if (finished) {
+            runOnJS(completeHoldDelete)();
+          }
         }
-      }
+      )
     );
   }
 
@@ -129,7 +227,7 @@ export default function ProfileScreen() {
     if (deleting) return;
     setHoldingDelete(false);
     cancelAnimation(holdProgress);
-    holdProgress.value = withTiming(0, { duration: 160, easing: Easing.out(Easing.quad) });
+    holdProgress.set(withTiming(0, { duration: 160, easing: Easing.out(Easing.quad) }));
   }
 
   function completeHoldDelete() {
@@ -139,7 +237,7 @@ export default function ProfileScreen() {
   }
 
   async function confirmDeleteAccount() {
-    if (!token || !deleteReason) return;
+    if (deleting || !token || !deleteReason) return;
     setDeleting(true);
     setDeleteError(null);
     try {
@@ -158,6 +256,7 @@ export default function ProfileScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.canvas }}>
+      <TabFade style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 12 }]}>
         <ScreenHeader title="Profile" subtitle="Account, preferences, and data" />
 
@@ -191,16 +290,30 @@ export default function ProfileScreen() {
                 <View>
                   <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.ink }}>Dark appearance</Text>
                   <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>
-                    {themeMode === 'dark' ? 'Forest night theme' : 'Warm cream theme'}
+                    {themePreference === 'system'
+                      ? `System (${themeMode === 'dark' ? 'Forest night' : 'Warm cream'})`
+                      : themeMode === 'dark'
+                        ? 'Forest night theme'
+                        : 'Warm cream theme'}
                   </Text>
                 </View>
               </View>
-              <Switch
-                value={themeMode === 'dark'}
-                onValueChange={toggleTheme}
-                trackColor={{ false: colors.border, true: colors.income }}
-                thumbColor="#FFFFFF"
-              />
+              <View ref={themeSwitchRef} collapsable={false}>
+                <Switch
+                  value={themeMode === 'dark'}
+                  onValueChange={() => {
+                    if (themeSwitchRef.current?.measureInWindow) {
+                      themeSwitchRef.current.measureInWindow((x, y, w, h) => {
+                        toggleTheme({ x: x + w / 2, y: y + h / 2 });
+                      });
+                    } else {
+                      toggleTheme();
+                    }
+                  }}
+                  trackColor={{ false: colors.border, true: colors.income }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
             </View>
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
             <View style={styles.row}>
@@ -208,19 +321,35 @@ export default function ProfileScreen() {
                 <View style={[styles.iconBox, { backgroundColor: colors.goldSoft }]}>
                   <MaterialIcons name="notifications-none" size={18} color={colors.goldText} />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, gap: 2 }}>
                   <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.ink }}>Upcoming reminders</Text>
                   <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>{reminderStatus}</Text>
+                  {reminderPermissionDenied ? (
+                    <PressScale
+                      onPress={() => void Linking.openSettings()}
+                      accessibilityLabel="Open Android notification settings"
+                      style={{ alignSelf: 'flex-start', paddingVertical: 4 }}
+                    >
+                      <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: colors.income, textDecorationLine: 'underline' }}>
+                        Open Android settings
+                      </Text>
+                    </PressScale>
+                  ) : null}
                 </View>
               </View>
-              <Switch
-                accessibilityLabel="Upcoming reminders"
-                value={remindersEnabled}
-                disabled={reminderBusy || !user}
-                onValueChange={(enabled) => void changeReminders(enabled)}
-                trackColor={{ false: colors.border, true: colors.income }}
-                thumbColor="#FFFFFF"
-              />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                {reminderBusy ? <ActivityIndicator size="small" color={colors.income} /> : null}
+                <Switch
+                  accessibilityLabel="Upcoming reminders"
+                  accessibilityHint="Toggle local reminders for upcoming bills and subscriptions"
+                  accessibilityState={{ busy: reminderBusy, disabled: reminderBusy || !user }}
+                  value={remindersEnabled}
+                  disabled={reminderBusy || !user}
+                  onValueChange={(enabled) => void changeReminders(enabled)}
+                  trackColor={{ false: colors.border, true: colors.income }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
             </View>
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
             <PressScale onPress={() => router.push('/categories' as never)} style={styles.row}>
@@ -238,6 +367,28 @@ export default function ProfileScreen() {
               <MaterialIcons name="chevron-right" size={20} color={colors.inkSubtle} />
             </PressScale>
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+            <PressScale
+              onPress={() => {
+                void Haptics.selectionAsync();
+                startTour();
+                router.replace('/');
+              }}
+              style={styles.row}
+            >
+              <View style={styles.rowLeft}>
+                <View style={[styles.iconBox, { backgroundColor: colors.incomeSoft }]}>
+                  <MaterialIcons name="explore" size={18} color={colors.income} />
+                </View>
+                <View>
+                  <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.ink }}>Replay app tour</Text>
+                  <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>
+                    Walk through the main screens again
+                  </Text>
+                </View>
+              </View>
+              <MaterialIcons name="chevron-right" size={20} color={colors.inkSubtle} />
+            </PressScale>
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
             <View style={styles.row}>
               <View style={styles.rowLeft}>
                 <View style={[styles.iconBox, { backgroundColor: colors.infoSoft }]}>
@@ -247,6 +398,94 @@ export default function ProfileScreen() {
               </View>
               <Text style={{ fontFamily: fonts.semiBold, fontSize: 14, color: colors.inkMuted }}>Ghanaian Cedi (GH₵)</Text>
             </View>
+          </SurfaceCard>
+        </View>
+
+        <View style={{ gap: 8 }}>
+          <Text style={[styles.sectionLabel, { color: colors.inkMuted }]}>Security</Text>
+          <SurfaceCard>
+            <PressScale
+              onPress={() => setPinModalMode(hasPinLock ? 'change' : 'setup')}
+              style={styles.row}
+            >
+              <View style={styles.rowLeft}>
+                <View style={[styles.iconBox, { backgroundColor: hasPinLock ? colors.incomeSoft : colors.soft }]}>
+                  <MaterialIcons name="pin" size={18} color={hasPinLock ? colors.income : colors.ink} />
+                </View>
+                <View>
+                  <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.ink }}>
+                    {hasPinLock ? 'Change 4-digit PIN' : 'Set up 4-digit PIN'}
+                  </Text>
+                  <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>
+                    {hasPinLock ? 'App lock is active' : 'Lock Cashflow when opening the app'}
+                  </Text>
+                </View>
+              </View>
+              <MaterialIcons name="chevron-right" size={20} color={colors.inkSubtle} />
+            </PressScale>
+            {hasPinLock ? (
+              <>
+                <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+                <View style={styles.row}>
+                  <View style={styles.rowLeft}>
+                    <View style={[styles.iconBox, { backgroundColor: colors.goldSoft }]}>
+                      <MaterialIcons name="fingerprint" size={18} color={colors.goldText} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.ink }}>
+                        Unlock with {bioSupport.label}
+                      </Text>
+                      <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkMuted }}>
+                        {!bioSupport.available
+                          ? 'Requires a device with biometric hardware (available in APK build)'
+                          : !bioSupport.enrolled
+                            ? 'Add a fingerprint or face in Android Settings first'
+                            : biometricsEnabled
+                              ? `${bioSupport.label} enabled`
+                              : `Use ${bioSupport.label.toLowerCase()} instead of typing your PIN`}
+                      </Text>
+                    </View>
+                  </View>
+                  <Switch
+                    accessibilityLabel={`Unlock with ${bioSupport.label}`}
+                    value={biometricsEnabled && bioSupport.available && bioSupport.enrolled}
+                    disabled={bioBusy || !bioSupport.available || !bioSupport.enrolled}
+                    onValueChange={async (enabled) => {
+                      if (!user || bioBusy) return;
+                      setBioBusy(true);
+                      try {
+                        if (enabled) {
+                          const ok = await authenticateBiometric(`Enable ${bioSupport.label}`);
+                          if (!ok) {
+                            showToast('Biometric verification cancelled', 'info');
+                            return;
+                          }
+                        }
+                        await setBiometricsPreference(user.id, enabled);
+                        await refreshLockState();
+                        showToast(enabled ? `${bioSupport.label} enabled` : `${bioSupport.label} turned off`);
+                      } finally {
+                        setBioBusy(false);
+                      }
+                    }}
+                    trackColor={{ false: colors.border, true: colors.income }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+                <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+                <PressScale onPress={() => setPinModalMode('disable')} style={styles.row}>
+                  <View style={styles.rowLeft}>
+                    <View style={[styles.iconBox, { backgroundColor: colors.expenseSoft }]}>
+                      <MaterialIcons name="lock-open" size={18} color={colors.expense} />
+                    </View>
+                    <Text style={{ fontFamily: fonts.semiBold, fontSize: 15, color: colors.expense }}>
+                      Turn off PIN lock
+                    </Text>
+                  </View>
+                  <MaterialIcons name="chevron-right" size={20} color={colors.inkSubtle} />
+                </PressScale>
+              </>
+            ) : null}
           </SurfaceCard>
         </View>
 
@@ -286,7 +525,32 @@ export default function ProfileScreen() {
 
         <SecondaryButton label="Sign out" icon="logout" onPress={() => void signOut()} />
       </ScrollView>
+      </TabFade>
       <BottomNav active="profile" />
+
+      {user && pinModalMode ? (
+        <PinSetupModal
+          key={pinModalMode}
+          visible
+          mode={pinModalMode}
+          userId={user.id}
+          biometricsEnabled={biometricsEnabled}
+          colors={colors}
+          onClose={() => setPinModalMode(null)}
+          onSaved={() => {
+            const savedMode = pinModalMode;
+            setPinModalMode(null);
+            void refreshLockState();
+            showToast(
+              savedMode === 'disable'
+                ? 'PIN lock turned off'
+                : savedMode === 'change'
+                  ? 'PIN updated'
+                  : '4-digit PIN set'
+            );
+          }}
+        />
+      ) : null}
 
       <Modal
         visible={deleteOpen}
@@ -307,7 +571,7 @@ export default function ProfileScreen() {
                   Before you go
                 </Text>
                 <Text style={{ fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: colors.inkMuted }}>
-                  Why are you deleting your account? This permanently removes your Neon ledger, accounts, and commitments.
+                  Why are you deleting your account? This permanently removes your Cashflow ledger, accounts, and commitments.
                 </Text>
               </View>
 
@@ -414,6 +678,7 @@ export default function ProfileScreen() {
                 </Pressable>
                 <SecondaryButton
                   label="Keep my account"
+                  disabled={deleting}
                   onPress={() => {
                     if (!deleting) setDeleteOpen(false);
                   }}
@@ -428,7 +693,7 @@ export default function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 20, paddingBottom: 24, gap: 18 },
+  scroll: { paddingHorizontal: 20, paddingBottom: 112, gap: 18 },
   identityCard: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16 },
   avatar: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontFamily: fonts.displayBold, fontSize: 20, color: '#E3B963' },

@@ -9,6 +9,11 @@
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "com.cashflow.preview",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#062b23",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -23,6 +28,7 @@
       "expo-sqlite",
       "expo-notifications",
       "expo-font",
+      "expo-local-authentication",
       "@react-native-google-signin/google-signin",
       [
         "expo-splash-screen",

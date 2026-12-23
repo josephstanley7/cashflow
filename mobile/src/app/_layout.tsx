@@ -8,11 +8,13 @@ import {
   PlusJakartaSans_700Bold,
 } from '@expo-google-fonts/plus-jakarta-sans';
 import { useFonts } from 'expo-font';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { ActivityIndicator, Button, DevSettings, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AppLockScreen } from '@/components/ui/AppLockScreen';
+import { GuidedTourOverlay } from '@/components/ui/GuidedTourOverlay';
 import { SessionProvider, useSession } from '@/data/session';
 
 import { BrandSplash, SPLASH_BACKGROUND } from '@/components/splash/BrandSplash';
@@ -22,21 +24,30 @@ SplashScreen.setOptions({ duration: 0, fade: false });
 let startupShown = false;
 
 function AppNavigator() {
-  const { colors, themeMode, token } = useSession();
+  const { ready, colors, themeMode, token, isLocked } = useSession();
   const router = useRouter();
+  const segments = useSegments();
 
   useEffect(() => {
-    if (!token) return;
+    if (!ready || token) return;
+    const head = segments[0];
+    if (head !== 'onboarding' && head !== 'reset-password') {
+      router.replace('/onboarding');
+    }
+  }, [ready, token, segments, router]);
+
+  useEffect(() => {
+    if (!token || isLocked) return;
     const open = (response: Notifications.NotificationResponse | null) => {
       if (response?.notification.request.content.data?.route === '/upcoming') {
-        router.push('/upcoming');
+        router.navigate('/upcoming');
         Notifications.clearLastNotificationResponse();
       }
     };
     void Notifications.getLastNotificationResponseAsync().then(open).catch(() => {});
     const subscription = Notifications.addNotificationResponseReceivedListener(open);
     return () => subscription.remove();
-  }, [router, token]);
+  }, [router, token, isLocked]);
 
   return (
     <>
@@ -48,17 +59,18 @@ function AppNavigator() {
           animation: 'none',
         }}
       >
-        <Stack.Screen name="index" />
-        <Stack.Screen name="accounts" />
-        <Stack.Screen name="upcoming" />
-        <Stack.Screen name="activity" />
-        <Stack.Screen name="profile" />
+        <Stack.Screen name="index" options={{ animation: 'none' }} />
+        <Stack.Screen name="accounts" options={{ animation: 'none' }} />
+        <Stack.Screen name="upcoming" options={{ animation: 'none' }} />
+        <Stack.Screen name="activity" options={{ animation: 'none' }} />
+        <Stack.Screen name="profile" options={{ animation: 'none' }} />
         <Stack.Screen name="onboarding" options={{ animation: 'fade_from_bottom' }} />
         <Stack.Screen name="add" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="account/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="reconcile/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="import" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="estimate" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="insights" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="plan" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
       </Stack>
     </>
@@ -86,7 +98,7 @@ export default function RootLayout() {
 }
 
 function Startup({ fontsReady, retry }: { fontsReady: boolean; retry: () => void }) {
-  const { ready, colors, themeMode } = useSession();
+  const { ready, colors, themeMode, token, user, isLocked, tourActive, biometricsEnabled, unlockApp, forgotPinSignOut } = useSession();
   const [visible, setVisible] = useState(!startupShown);
   const [laidOut, setLaidOut] = useState(false);
   const [stalled, setStalled] = useState(false);
@@ -120,12 +132,15 @@ function Startup({ fontsReady, retry }: { fontsReady: boolean; retry: () => void
     ? require('@/components/splash/SplashPreview').SplashPreview
     : null;
 
+  const lockVisible = Boolean(ready && token && user && isLocked);
+  const blockUnderlying = visible || preview || lockVisible;
+
   return (
     <View style={{ flex: 1, backgroundColor: visible ? SPLASH_BACKGROUND : colors.canvas }}
       onLayout={visible ? undefined : hideNative}>
-      <View style={{ flex: 1 }} pointerEvents={visible || preview ? 'none' : 'auto'}
-        accessibilityElementsHidden={visible || preview}
-        importantForAccessibility={visible || preview ? 'no-hide-descendants' : 'auto'}>
+      <View style={{ flex: 1 }} pointerEvents={blockUnderlying ? 'none' : 'auto'}
+        accessibilityElementsHidden={blockUnderlying}
+        importantForAccessibility={blockUnderlying ? 'no-hide-descendants' : 'auto'}>
         {canNavigate ? (
           <View style={{ flex: 1 }} onLayout={() => setLaidOut(true)}>
             <AppNavigator />
@@ -142,6 +157,19 @@ function Startup({ fontsReady, retry }: { fontsReady: boolean; retry: () => void
           </View>
         )}
       </View>
+      {ready && token && user && !isLocked && !visible && tourActive ? <GuidedTourOverlay /> : null}
+      {ready && token && user && isLocked ? (
+        <AppLockScreen
+          userId={user.id}
+          displayName={user.displayName}
+          email={user.email}
+          biometricsEnabled={biometricsEnabled}
+          autoPrompt={!visible}
+          colors={colors}
+          onUnlock={unlockApp}
+          onForgotPinSignOut={() => void forgotPinSignOut()}
+        />
+      ) : null}
       {visible && (
         <>
           <StatusBar style="light" />

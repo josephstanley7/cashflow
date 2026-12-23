@@ -1,17 +1,28 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CalendarDateField } from '@/components/ui/CalendarDateField';
 import { ModalHeader, PressScale, PrimaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
 import { api, ApiError } from '@/data/api';
-import { getCategories } from '@/data/cache';
+import { addCustomCategory, ensureSubscriptionCategory, getCategories } from '@/data/cache';
+import { ensureRemindersEnabled } from '@/data/reminders';
 import { useSession } from '@/data/session';
 import { fonts, formatGHS, newRequestId } from '@/theme/tokens';
 
-type PlanKind = 'bill' | 'debt' | 'expected_income';
+type PlanKind = 'bill' | 'subscription' | 'debt' | 'expected_income';
+
+function parseMoneyPesewas(raw: string): number | null {
+  const normalized = raw.trim().replace(/,/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null;
+  const [whole, frac = ''] = normalized.split('.');
+  const pesewas = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+  return Number.isSafeInteger(pesewas) ? pesewas : null;
+}
+
+const SUB_PRESETS = ['Netflix', 'Spotify', 'iCloud+', 'YouTube', 'MTN Fibre', 'Gym'];
 
 function isoOffsetDays(days: number): string {
   return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
@@ -19,16 +30,27 @@ function isoOffsetDays(days: number): string {
 
 export default function PlanCommitmentScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ kind?: string }>();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const { token, colors, refresh } = useSession();
+  const { token, user, summary, colors, refresh } = useSession();
 
-  const [kind, setKind] = useState<PlanKind>('bill');
+  const initialKind: PlanKind =
+    params.kind === 'subscription' || params.kind === 'debt' || params.kind === 'expected_income'
+      ? params.kind
+      : 'bill';
+
+  const [kind, setKind] = useState<PlanKind>(initialKind);
+  const [subName, setSubName] = useState('');
+  const [subAccountId, setSubAccountId] = useState<string | null>(() => summary?.accounts[0]?.id ?? null);
   const [debtDirection, setDebtDirection] = useState<'i_owe' | 'owed_to_me'>('i_owe');
   const [expenseCategories, setExpenseCategories] = useState<string[]>([]);
+  const [subscriptionCategories, setSubscriptionCategories] = useState<string[]>([]);
   const [selectedBillCat, setSelectedBillCat] = useState('Utilities & internet');
   const [incomeCategories, setIncomeCategories] = useState<string[]>([]);
   const [selectedIncomeCat, setSelectedIncomeCat] = useState('Salary');
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
   const [recurrence, setRecurrence] = useState<'once' | 'monthly' | 'termly'>('once');
   const [counterparty, setCounterparty] = useState('');
   const [amountText, setAmountText] = useState('');
@@ -38,50 +60,112 @@ export default function PlanCommitmentScreen() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    void getCategories('expense').then((list) => {
-      const active = list.filter((c) => !c.archived).map((c) => c.name);
-      setExpenseCategories(active);
-      if (active.length > 0) setSelectedBillCat(active[0]);
-    });
-    void getCategories('income').then((list) => {
-      const active = list.filter((c) => !c.archived).map((c) => c.name);
-      setIncomeCategories(active);
-      if (active.length > 0) setSelectedIncomeCat(active[0]);
-    });
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      void getCategories('expense').then((list) => {
+        const active = list.filter((c) => !c.archived);
+        const names = active.map((c) => c.name);
+        setExpenseCategories(names);
+        setSubscriptionCategories(active.filter((c) => c.isSubscription).map((c) => c.name));
+        if (names.length > 0 && !names.includes(selectedBillCat)) setSelectedBillCat(names[0]);
+      });
+      void getCategories('income').then((list) => {
+        const active = list.filter((c) => !c.archived).map((c) => c.name);
+        setIncomeCategories(active);
+        if (active.length > 0 && !active.includes(selectedIncomeCat)) setSelectedIncomeCat(active[0]);
+      });
+    }, [selectedBillCat, selectedIncomeCat])
+  );
 
-  const parsedAmt = Number.parseFloat(amountText.replace(/,/g, '')) || 0;
-  const parsedInterest = Number.parseFloat(interestText.replace(/,/g, '')) || 0;
-  const totalDebtPesewas = Math.round((parsedAmt + parsedInterest) * 100);
+  const accounts = summary?.accounts ?? [];
+  const resolvedSubAccountId =
+    subAccountId && accounts.some((a) => a.id === subAccountId)
+      ? subAccountId
+      : (accounts[0]?.id ?? null);
 
-  const accent = kind === 'bill' ? colors.goldText : kind === 'debt' ? colors.debt : colors.income;
-  const accentSoft = kind === 'bill' ? colors.goldSoft : kind === 'debt' ? colors.debtSoft : colors.incomeSoft;
+  const previewAmtPesewas = parseMoneyPesewas(amountText) ?? 0;
+  const previewInterestPesewas = parseMoneyPesewas(interestText) ?? 0;
+  const totalDebtPesewas = previewAmtPesewas + previewInterestPesewas;
+
+  const accent =
+    kind === 'bill'
+      ? colors.goldText
+      : kind === 'subscription'
+        ? colors.info
+        : kind === 'debt'
+          ? colors.debt
+          : colors.income;
+  const accentSoft =
+    kind === 'bill'
+      ? colors.goldSoft
+      : kind === 'subscription'
+        ? colors.infoSoft
+        : kind === 'debt'
+          ? colors.debtSoft
+          : colors.incomeSoft;
+
+  async function handleAddInlinePlanCategory() {
+    const trimmed = newCatName.trim();
+    if (!trimmed) {
+      setAddingCat(false);
+      return;
+    }
+    try {
+      const targetKind = kind === 'expected_income' ? 'income' : 'expense';
+      const updated = await addCustomCategory(targetKind, trimmed);
+      const matched = updated.find((c) => c.toLowerCase() === trimmed.toLowerCase()) ?? trimmed;
+      if (targetKind === 'income') {
+        setIncomeCategories(updated);
+        setSelectedIncomeCat(matched);
+      } else {
+        setExpenseCategories(updated);
+        setSelectedBillCat(matched);
+      }
+      setNewCatName('');
+      setAddingCat(false);
+    } catch {
+      setError('Could not add category.');
+    }
+  }
 
   async function handleSave() {
-    if (!token) return;
+    if (loading || !token) return;
     setError(null);
-    const amt = Math.round(Number.parseFloat(amountText.replace(/,/g, '')) * 100);
-    const interest = Math.round((Number.parseFloat(interestText.replace(/,/g, '')) || 0) * 100);
+    const amt = parseMoneyPesewas(amountText);
+    const interestTrimmed = interestText.trim();
+    const interest = interestTrimmed === '' ? 0 : parseMoneyPesewas(interestTrimmed);
     const effectiveTitle =
-      kind === 'debt'
-        ? counterparty.trim()
-          ? debtDirection === 'i_owe'
-            ? `Owe ${counterparty.trim()}`
-            : `${counterparty.trim()} owes me`
-          : ''
-        : kind === 'expected_income'
-          ? selectedIncomeCat
-          : selectedBillCat;
+      kind === 'subscription'
+        ? subName.trim()
+        : kind === 'debt'
+          ? counterparty.trim()
+            ? debtDirection === 'i_owe'
+              ? `Owe ${counterparty.trim()}`
+              : `${counterparty.trim()} owes me`
+            : ''
+          : kind === 'expected_income'
+            ? selectedIncomeCat
+            : selectedBillCat;
 
     if (!effectiveTitle) {
-      setError(kind === 'debt' ? 'Enter who this debt is with.' : 'Enter a clear title.');
+      setError(
+        kind === 'subscription'
+          ? 'Enter the subscription name.'
+          : kind === 'debt'
+            ? 'Enter who this debt is with.'
+            : 'Enter a clear title.'
+      );
       return;
     }
-    if (!Number.isFinite(amt) || amt <= 0) {
-      setError('Enter an amount greater than zero.');
+    if (amt === null || amt <= 0) {
+      setError('Enter a valid amount greater than zero (e.g. 25.00).');
       return;
     }
+    if (kind === 'debt' && (interest === null || interest < 0)) {
+      setError('Enter a valid non-negative interest amount (e.g. 0.00).');
+      return;
+    }
+    const safeInterest = kind === 'debt' ? (interest ?? 0) : 0;
 
     setLoading(true);
     try {
@@ -91,11 +175,18 @@ export default function PlanCommitmentScreen() {
         title: effectiveTitle,
         counterparty: kind === 'debt' ? counterparty.trim() || null : null,
         amountPesewas: amt,
-        interestPesewas: kind === 'debt' ? interest : 0,
+        interestPesewas: safeInterest,
         interestMode: kind === 'debt' ? interestMode : null,
         dueDate,
-        recurrence: kind === 'debt' ? 'flexible' : recurrence,
+        recurrence: kind === 'subscription' ? 'monthly' : kind === 'debt' ? 'flexible' : recurrence,
+        defaultAccountId: kind === 'subscription' ? resolvedSubAccountId : null,
       });
+      if (kind === 'subscription') {
+        await ensureSubscriptionCategory(effectiveTitle);
+      }
+      if (user) {
+        await ensureRemindersEnabled(user.id).catch(() => {});
+      }
       await refresh();
       router.back();
     } catch (e) {
@@ -117,8 +208,9 @@ export default function PlanCommitmentScreen() {
           {(
             [
               ['bill', 'Bill', 'event-note', colors.goldText],
+              ['subscription', 'Sub', 'repeat', colors.info],
               ['debt', 'Debt', 'handshake', colors.debt],
-              ['expected_income', 'Expected', 'schedule', colors.income],
+              ['expected_income', 'Income', 'schedule', colors.income],
             ] as const
           ).map(([k, label, icon, itemAccent]) => {
             const active = kind === k;
@@ -138,7 +230,7 @@ export default function PlanCommitmentScreen() {
                 ]}
               >
                 <MaterialIcons name={icon} size={18} color={active ? '#FFFFFF' : colors.inkMuted} />
-                <Text style={{ fontFamily: fonts.semiBold, fontSize: 13, color: active ? '#FFFFFF' : colors.ink }}>
+                <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: active ? '#FFFFFF' : colors.ink }}>
                   {label}
                 </Text>
               </PressScale>
@@ -149,11 +241,25 @@ export default function PlanCommitmentScreen() {
         <SurfaceCard style={{ padding: 20, gap: 8, marginTop: 14, borderColor: accent, borderWidth: 1.5 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: accent }}>
-              {kind === 'bill' ? 'Amount to reserve' : kind === 'debt' ? 'Principal amount' : 'Expected amount'}
+              {kind === 'subscription'
+                ? 'Monthly fee'
+                : kind === 'bill'
+                  ? 'Amount to reserve'
+                  : kind === 'debt'
+                    ? 'Principal amount'
+                    : 'Expected amount'}
             </Text>
             <View style={[styles.badge, { backgroundColor: accentSoft }]}>
               <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: accent }}>
-                {kind === 'bill' ? 'Reserved' : kind === 'debt' ? (debtDirection === 'i_owe' ? 'You owe' : 'Owed to you') : 'Excluded until confirmed'}
+                {kind === 'subscription'
+                  ? 'Monthly · Confirm first'
+                  : kind === 'bill'
+                    ? 'Reserved'
+                    : kind === 'debt'
+                      ? debtDirection === 'i_owe'
+                        ? 'You owe'
+                        : 'Owed to you'
+                      : 'Excluded until confirmed'}
               </Text>
             </View>
           </View>
@@ -203,7 +309,81 @@ export default function PlanCommitmentScreen() {
         ) : null}
 
         <SurfaceCard style={{ marginTop: 14 }}>
-          {kind === 'debt' ? (
+          {kind === 'subscription' ? (
+            <>
+              <View style={[styles.groupRow, { gap: 10 }]}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.label, { color: colors.inkSubtle }]}>Subscription name</Text>
+                  <PressScale onPress={() => router.push('/categories' as never)}>
+                    <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: colors.info }}>Manage</Text>
+                  </PressScale>
+                </View>
+                <TextInput
+                  value={subName}
+                  onChangeText={setSubName}
+                  maxLength={120}
+                  placeholder="Type any name (e.g. Cloud Subscription)"
+                  placeholderTextColor={colors.inkSubtle}
+                  style={[styles.input, { color: colors.ink }]}
+                />
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                  {(subscriptionCategories.length > 0
+                    ? Array.from(new Set([...subscriptionCategories, ...SUB_PRESETS]))
+                    : SUB_PRESETS
+                  ).map((preset) => {
+                    const active = subName.trim().toLowerCase() === preset.toLowerCase();
+                    return (
+                      <PressScale
+                        key={preset}
+                        onPress={() => setSubName(preset)}
+                        style={[
+                          styles.catChip,
+                          {
+                            backgroundColor: active ? colors.info : colors.soft,
+                            borderColor: active ? colors.info : colors.border,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: active ? '#FFFFFF' : colors.ink }}>
+                          {preset}
+                        </Text>
+                      </PressScale>
+                    );
+                  })}
+                </View>
+              </View>
+              {(summary?.accounts.length ?? 0) > 0 ? (
+                <>
+                  <View style={{ height: 1, backgroundColor: colors.divider }} />
+                  <View style={[styles.groupRow, { gap: 8 }]}>
+                    <Text style={[styles.label, { color: colors.inkSubtle }]}>Pay from account</Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      {accounts.map((acc) => {
+                        const active = resolvedSubAccountId === acc.id;
+                        return (
+                          <PressScale
+                            key={acc.id}
+                            onPress={() => setSubAccountId(acc.id)}
+                            style={[
+                              styles.catChip,
+                              {
+                                backgroundColor: active ? colors.strong : colors.soft,
+                                borderColor: active ? colors.strong : colors.border,
+                              },
+                            ]}
+                          >
+                            <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: active ? '#FFFFFF' : colors.ink }}>
+                              {acc.name}
+                            </Text>
+                          </PressScale>
+                        );
+                      })}
+                    </View>
+                  </View>
+                </>
+              ) : null}
+            </>
+          ) : kind === 'debt' ? (
             <View style={styles.groupRow}>
               <Text style={[styles.label, { color: colors.inkSubtle }]}>
                 {debtDirection === 'i_owe' ? 'Who do you owe?' : 'Who owes you?'}
@@ -252,7 +432,52 @@ export default function PlanCommitmentScreen() {
                       </PressScale>
                     );
                   })}
+                  <PressScale
+                    onPress={() => setAddingCat((v) => !v)}
+                    accessibilityLabel="Add new category"
+                    style={[
+                      styles.catChip,
+                      {
+                        flexDirection: 'row',
+                        gap: 4,
+                        backgroundColor: addingCat ? colors.surface : colors.soft,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <MaterialIcons name="add" size={15} color={colors.ink} />
+                    <Text style={{ fontFamily: fonts.semiBold, fontSize: 13, color: colors.ink }}>New</Text>
+                  </PressScale>
                 </View>
+                {addingCat ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                    <TextInput
+                      autoFocus
+                      value={newCatName}
+                      onChangeText={setNewCatName}
+                      placeholder={kind === 'expected_income' ? 'New income category' : 'New bill category'}
+                      placeholderTextColor={colors.inkSubtle}
+                      returnKeyType="done"
+                      onSubmitEditing={() => void handleAddInlinePlanCategory()}
+                      style={{
+                        flex: 1,
+                        fontFamily: fonts.medium,
+                        fontSize: 14,
+                        color: colors.ink,
+                        backgroundColor: colors.soft,
+                        borderRadius: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                      }}
+                    />
+                    <PressScale
+                      onPress={() => void handleAddInlinePlanCategory()}
+                      style={[styles.catChip, { backgroundColor: colors.strong, borderColor: colors.strong }]}
+                    >
+                      <Text style={{ fontFamily: fonts.semiBold, fontSize: 12, color: '#FFFFFF' }}>Add</Text>
+                    </PressScale>
+                  </View>
+                ) : null}
               </View>
               <View style={{ height: 1, backgroundColor: colors.divider }} />
               <View style={[styles.groupRow, { gap: 8 }]}>
@@ -330,10 +555,23 @@ export default function PlanCommitmentScreen() {
           ) : null}
 
           <View style={{ height: 1, backgroundColor: colors.divider }} />
-          <CalendarDateField label="Due date" value={dueDate} onChange={setDueDate} />
+          <CalendarDateField
+            label={kind === 'subscription' ? 'Monthly billing date' : 'Due date'}
+            value={dueDate}
+            onChange={setDueDate}
+          />
         </SurfaceCard>
 
-        {kind === 'debt' && parsedAmt > 0 ? (
+        {kind === 'subscription' ? (
+          <View style={[styles.summaryPill, { backgroundColor: colors.infoSoft }]}>
+            <MaterialIcons name="event-repeat" size={16} color={colors.info} />
+            <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: colors.info, flex: 1 }}>
+              On {dueDate}, Cashflow asks if it has been paid before deducting money.
+            </Text>
+          </View>
+        ) : null}
+
+        {kind === 'debt' && previewAmtPesewas > 0 ? (
           <Animated.View entering={reduced ? undefined : FadeIn.duration(160)} style={[styles.summaryPill, { backgroundColor: colors.debtSoft }]}>
             <MaterialIcons name="info" size={16} color={colors.debt} />
             <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: colors.debt, flex: 1 }}>
@@ -361,16 +599,16 @@ export default function PlanCommitmentScreen() {
 
 const styles = StyleSheet.create({
   root: { flexGrow: 1, paddingHorizontal: 20 },
-  typeRow: { flexDirection: 'row', gap: 10, marginTop: 16 },
+  typeRow: { flexDirection: 'row', gap: 8, marginTop: 16 },
   typeCard: {
     flex: 1,
-    minHeight: 50,
+    minHeight: 58,
     borderRadius: 14,
     borderWidth: 1,
-    flexDirection: 'row',
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 4,
     borderCurve: 'continuous',
   },
   badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },

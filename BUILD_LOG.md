@@ -1,5 +1,131 @@
 # Build log
 
+## 2026-12-23 — Onboarding completion confetti
+
+- **Falling confetti celebration (`mobile/src/app/onboarding.tsx`, `mobile/package.json`)**: Added the maintained `react-native-confetti-cannon` library (Expo Go compatible) on the final "You're all set" step, with 90 pieces falling from the top of the screen in the app's emerald, gold, and sky palette with fade-out. It sits in a non-interactive overlay (`pointerEvents="none"`) and is skipped under Reduce Motion. Verified with `npm run typecheck` and `npm run lint` (0 errors, 0 warnings). Not yet seen on a device.
+
+## 2026-12-23 — Removable onboarding categories & resumable onboarding checkpoints
+
+- **Removable categories in onboarding (`mobile/src/app/onboarding.tsx`)**: Made every default and custom Expense/Income category chip removable via `×` (`saveCategories` + `Haptics.selectionAsync()`).
+- **Resumable onboarding checkpoints (`mobile/src/data/cache.ts`, `mobile/src/app/onboarding.tsx`, `mobile/src/app/index.tsx`)**: Persisted per-user `OnboardingCheckpoint` (`'wizard' | 'categories' | 'more'`) in SQLite `kv_cache` (`onboarding_checkpoint_v1:<userId>`), auto-resuming interrupted onboarding on app reopen unless the user completes setup or taps **Skip setup**. Verified with `npm run typecheck` and `npm run lint` (0 errors, 0 warnings).
+
+## 2026-12-23 — Cross-platform soft ease-out tab fade (`TabFade`)
+
+- **Consistent 420ms ease-out tab transition (`mobile/src/components/ui/CraftedPrimitives.tsx`, `mobile/src/app/index.tsx`, `accounts.tsx`, `upcoming.tsx`, `activity.tsx`, `profile.tsx`, `_layout.tsx`)**: Added `TabFade` (`FadeIn.duration(420).easing(EASE_OUT)`, `120ms` under Reduce Motion) wrapping only each tab's content while keeping `BottomNav` anchored outside `TabFade` so the floating pill bar stays stationary as content gently fades in identically on Android and iOS. Verified with `npm run typecheck` and `npm run lint` (0 errors, 0 warnings).
+
+## 2026-12-23 — Harmonious Bento cards, instant tab switching & interactive cross-page guided tour
+
+- **Bento Money tools cards (`mobile/src/app/index.tsx`)**: Refined the 4 Money tools cards with muted jewel-tone fills (`#103B2C`, `#5B401B`, `#124839`, `#193747`) and a clean non-overlapping vertical flex layout between title/subtitle and the 54px dimensional SVG artwork.
+- **Instant tab switching (`mobile/src/components/ui/CraftedPrimitives.tsx`, `mobile/src/app/_layout.tsx`)**: Switched `BottomNav` to `router.replace(tab.href)` and set `animation: 'none'` on the 5 top-level tab screens (`index`, `accounts`, `upcoming`, `activity`, `profile`) to eliminate stack buildup and ~1s transition lag.
+- **Interactive cross-page guided tour (`mobile/src/components/ui/GuidedTourOverlay.tsx`, `mobile/src/data/session.tsx`, `mobile/src/app/_layout.tsx`, `mobile/src/app/onboarding.tsx`, `mobile/src/app/profile.tsx`)**: Added a 6-step floating coach-card tour that automatically launches after onboarding (and is replayable from **Profile → Replay app tour**), navigating users live across Today, Savings & Budgets, Accounts, Upcoming, and Activity.
+
+## 2026-12-23 — High-volume Upcoming UX, harmonized Money tools cards, wider active nav pill & 5s lock grace
+
+- **Upcoming page high-volume layout (`mobile/src/app/upcoming.tsx`)**: Added filter pills (`All`, `Subscriptions`, `Bills & Debts`, `Income`) with live counts, conditional search bar (`>= 6` items), and time-bucketed sections (**Due now & Overdue**, **Next 7 days**, and collapsible **Later** with item count and GH₵ subtotal).
+- **Harmonized Money tools cards (`mobile/src/app/index.tsx`, `mobile/src/components/ui/MoneyToolIcons.tsx`)**: Kept the custom dimensional SVG artwork while matching `colors.surface`, `colors.border`, and subtle corner glows so the cards unify with the Hero card and quick-action pills.
+- **Active nav pill width & 5s biometric grace (`mobile/src/components/ui/CraftedPrimitives.tsx`, `mobile/src/data/session.tsx`, `mobile/src/components/ui/AppLockScreen.tsx`, `mobile/src/app/_layout.tsx`)**: Widened the active `BottomNav` slot (`flex: 1.55`, `paddingHorizontal: 10`) to prevent label overflow, enabled auto-popping biometric prompt on lock, and restored the 5-second background grace period.
+
+## 2026-12-23 — Onboarding categories step, Today Money Tools hub & active-tab nav label
+
+- **Onboarding Expense & Income categories (`mobile/src/app/onboarding.tsx`)**: Added a `'categories'` step (`"Tailor your categories"`) right after account setup so new users can review and add frequent Expense and Income categories inline (`addCustomCategory`) before finishing onboarding.
+- **Today Money Tools 2×2 hub & direct Insights tabs (`mobile/src/app/index.tsx`, `mobile/src/app/insights.tsx`)**: Replaced the single combined card on Today with a 2×2 **Money tools** grid (**Insights**, **Budgets**, **Savings goals**, **Categories**) showing live counts/totals and routing directly to `/insights?tab=overview|budgets|goals` (with a 3-pill segmented switcher) and `/categories`.
+- **Active-tab label on floating pill nav (`mobile/src/components/ui/CraftedPrimitives.tsx`)**: Updated `BottomNav` so only the currently active tab displays its text label beneath the icon while inactive tabs stay icon-only inside the translucent pill.
+
+## 2026-12-23 — Insights, budgets, goals, Activity search/filter, balanced forms, balance guards & haptics
+
+- **Monthly Spending Insights, Budgets & Savings Goals (`mobile/src/app/insights.tsx`, `mobile/src/data/cache.ts`, `mobile/src/app/index.tsx`, `mobile/src/app/_layout.tsx`)**: Added `/insights` (linked from Today) with month navigation, income/spent/net summary, category spending breakdown bars, per-user monthly category budgets (`budgets_v1:<userId>`) with color-coded progress, and per-user savings goals (`goals_v1:<userId>`) with quick GH₵ contributions.
+- **Activity search & account filter (`mobile/src/app/activity.tsx`)**: Added search input (category, note, account, or amount) with clear button and horizontal account filter chips alongside type pills.
+- **Form justification, insufficient-balance guards & haptics (`mobile/src/app/add.tsx`, `mobile/src/app/transaction/[id].tsx`, `mobile/src/components/ui/CommitmentConfirmModal.tsx`, `mobile/src/components/ui/SubscriptionPromptModal.tsx`)**: Balanced full-width form cards and evenly distributed chip rows (`flexGrow: 1`, `minWidth: '28%'`); blocked expenses, transfers, and commitment/subscription payments that exceed available account balance (accounting for original same-account deductions when editing); added `expo-haptics` selection, success, and error feedback across forms, modals, filters, and insights.
+
+## 2026-12-20 — Google-first onboarding auth redesign
+
+- Redesigned `step === 'auth'` in `mobile/src/app/onboarding.tsx` with Google Sign-In as the primary hero action (`Recommended · One-tap sign in` card + primary `Continue with Google` CTA) and moved email/password registration/login behind an expandable `Use email & password instead` / `Sign in with email & password` toggle.
+- Updated welcome copy in `mobile/src/app/onboarding.tsx` to reflect MoMo, bank, and cash (removing the stale Susu reference) and switched `I already have an account` to a `login` icon.
+
+## 2026-12-23 — Account picker for commitment confirmation, auditable reversals & icon-only pill nav
+
+- **Account & amount selection on confirm (`mobile/src/components/ui/CommitmentConfirmModal.tsx`, `mobile/src/app/index.tsx`, `mobile/src/app/upcoming.tsx`)**: Replaced one-tap default-account deduction for bills, debts, and expected income with `CommitmentConfirmModal`, allowing users to choose the account (with live balances) and adjust the actual amount before posting.
+- **Auditable transaction reversal (`backend/src/ledger.ts`, `backend/src/app.ts`, `mobile/src/data/api.ts`, `mobile/src/app/transaction/[id].tsx`)**: Added `POST /api/transactions/:id/reverse` (`reverseTransaction`) to post an opposite `reversal` entry (`reversal_of`) and reopen linked commitments to `'pending'` without erasing ledger history.
+- **Icon-only floating pill nav (`mobile/src/components/ui/CraftedPrimitives.tsx`)**: Removed text labels under `BottomNav` icons while keeping `accessibilityLabel` for screen readers.
+
+## 2026-12-20 — First Android APK build (`v1.0.0-1`)
+
+- **EAS Preview APK (`mobile/builds/Cashflow-v1.0.0-1.apk`)**: Built Android APK (`appVersion: 1.0.0`, `appBuildVersion: 1`, `com.cashflow.preview`, build ID `a8f62b16-6c70-4efc-be1f-b040265fb991`) with `EXPO_PUBLIC_API_URL=https://cashflow-api-nine.vercel.app` and `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` bundled.
+
+## 2026-12-20 — Upcoming reminders audit & fixes
+
+- **Reminders scheduling & channel (`mobile/src/data/reminders.ts`)**: Added `ensureNotificationChannel()` inside `syncReminders`, added `TIME_INTERVAL` fallback when Android 14+ blocks exact `DATE` alarms, scheduled same-day post-9:00 AM items 5 minutes ahead instead of dropping them, guarded `SecureStore` reads/writes, and returned `{ scheduledCount, failedCount }`.
+- **Settings toggle & lock-safe routing (`mobile/src/app/profile.tsx`, `mobile/src/app/_layout.tsx`)**: Synced reminder state on focus and `AppState` `'active'`, allowed offline toggling using cached commitments, added an `"Open Android settings"` link when permission is denied, guarded against mid-flight `signOut` races, and deferred notification tap navigation until unlocked (`router.navigate('/upcoming')`).
+
+## 2026-12-20 — Odometer digit vertical alignment fix
+
+- **Fixed `OdometerText` digit drift (`mobile/src/components/ui/MotionPrimitives.tsx`)**: Wrapped each stacked odometer digit in an explicit `View` of `height: Math.ceil(baseLine * fontScale)` with `justifyContent: 'center'` so Android font scaling and font metrics no longer cause cumulative vertical drift or clipped digits on `Confirmed total` and `Available to spend`.
+
+## 2026-12-20 — Biometric-first unlock screen
+
+- **Biometric-first `AppLockScreen` (`mobile/src/components/ui/AppLockScreen.tsx`, `mobile/src/app/_layout.tsx`)**: Updated `AppLockScreen` so devices with biometrics enabled open on a clean `"Welcome back"` screen with a primary **`Sign in with biometrics`** button and a secondary **`Use 4-digit PIN instead`** button, instead of showing the PIN keypad immediately when waking from screen-off or cold launch.
+
+## 2026-12-20 — Onboarding Biometrics & PIN + loophole verification
+
+- **Onboarding prompt (`mobile/src/app/onboarding.tsx`, `mobile/src/components/ui/CraftedPrimitives.tsx`)**: Added a `"Sign in with biometrics & PIN"` checkbox on the final onboarding step (`step === 'more'`) for both Email & Password and Google Sign-In signups, launching `PinSetupModal` to set a 4-digit PIN and biometric preference before finishing setup.
+- **Lock-screen hardening (`mobile/src/app/_layout.tsx`, `mobile/src/components/ui/AppLockScreen.tsx`, `mobile/src/data/session.tsx`, `mobile/src/app/profile.tsx`)**: Moved `AppLockScreen` beneath `BrandSplash` (`zIndex: 9` vs `10`) with `autoPrompt={!visible}`, blocked touch/accessibility focus on underlying routes while locked, intercepted Android hardware back while locked, hydrated persisted `lockoutUntil` countdowns on mount, added root unauthenticated redirect in `AppNavigator` for `"Forgot PIN? Sign out and use password"`, and locked immediately on `'background'` -> `'active'`.
+
+## 2026-12-20 — Biometric & 4-digit PIN app lock
+
+- **App lock storage & biometric helper (`mobile/src/data/app-lock.ts`, `mobile/app.json`)**: Installed `expo-local-authentication` and added salted SHA-256 PIN storage in `SecureStore` (`expo-crypto` random 16-byte salt), 5-attempt / 30s lockout tracking, and graceful lazy-loaded biometric hardware/enrollment detection.
+- **Lock screen & PIN setup (`mobile/src/components/ui/AppLockScreen.tsx`, `mobile/src/data/session.tsx`, `mobile/src/app/profile.tsx`)**: Added `AppLockScreen` (auto biometric prompt + accessible 4-digit PIN keypad + `"Forgot PIN? Sign out and use password"` escape hatch) triggered on cold launch and after 5s in background, plus a **Security** section in `Profile` to set up/change/disable the 4-digit PIN and toggle biometric unlock.
+
+## 2026-12-20 — Floating pill bottom navigation bar
+
+- **Pill navigation bar (`mobile/src/components/ui/CraftedPrimitives.tsx`)**: Redesigned `BottomNav` from a flat docked bar into a floating capsule pill (`borderRadius: 999`, subtle shadow/elevation, theme-adaptive border) with full-pill active tab indicators (`colors.navPill`) and selection haptics.
+
+## 2026-12-20 — Live Vercel backend hosting & EAS API URL wiring
+
+- **Vercel backend deployment (`backend/api/index.ts`, `backend/vercel.json`, `backend/public/.gitkeep`)**: Added Hono-to-Node serverless entrypoint (`getRequestListener`), catch-all rewrite, and deployed `cashflow-api` (`prj_Mvp5cZ59hy9mHIOaYeiGQTyabvIl`) to Vercel production (`https://cashflow-api-nine.vercel.app`), verified via `/health` (`{ "ok": true, "database": "neon-postgres" }`).
+- **Mobile & EAS env wiring (`mobile/.env`, `mobile/eas.json`)**: Configured `EXPO_PUBLIC_API_URL=https://cashflow-api-nine.vercel.app` for `preview` and `production` APK builds.
+
+## 2026-12-20 — Full-stack production readiness audit & hardening (CyberGenie)
+
+- **Backend security & ledger concurrency (`backend/src/`)**: Added `env.ts` so `.env` loads before `auth.ts` and `db.ts`; replaced eager dev fallback with lazy `getAuthSecret()` (failing fast in production if `CASHFLOW_AUTH_SECRET` < 32 chars); validated `sub` UUID in `requireAuth`; enabled TLS cert verification and `connectionTimeoutMillis` in `db.ts`; moved `tsx` to `dependencies`; added `FOR UPDATE` row locking in `postTransaction`, `reconcileAccount`, and `updateTransaction`; blocked deleting `adjustment`/`reversal`/`commitment`/`reconciliation` transactions; reset `'once'` interest on recurring monthly commitments; added `readJsonObject`, `bodyLimit`, auth rate limiting, singleton `OAuth2Client`, and numeric `*_pesewas` export coercion. Verified `npm run typecheck` and `npm test` (5/5 passing).
+- **Mobile data, cache, reminders & APK build (`mobile/src/data/`, `mobile/eas.json`, `mobile/.env.example`)**: Raised `api.ts` timeouts (`15s`/`30s`), added safe JSON error parsing and `encodeURIComponent` path escaping, and added production warning when `EXPO_PUBLIC_API_URL` is unset; cleared expired `401` sessions in `session.tsx` instead of masking as offline; scoped SQLite category cache by `userId`; added web `localStorage` fallback and per-item `try/catch` in `reminders.ts`; configured `eas.json` `production` for APK output and documented `EXPO_PUBLIC_API_URL` in `.env.example`.
+- **Mobile screens & financial flows (`mobile/src/app/`, `mobile/src/components/ui/`)**: Enforced strict `/^\d+(\.\d{1,2})?$/` integer-pesewas parsing, in-flight double-tap guards, fresh `requestId` on error-edit retries in `add.tsx`, non-fallback account lookup in `reconcile/[id].tsx`, read-only protection for `adjustment`/`reversal`/`commitment` entries in `transaction/[id].tsx`, error/retry UI in `account/[id].tsx` and `transaction/[id].tsx`, `SecondaryButton` `disabled` support, `try/finally` refresh handlers, and aligned `estimate.tsx` reserved totals.
+
+## 2026-12-20 — Welcome experience redesign & theme/a11y polish
+
+- **Cohesive welcome screen (`mobile/src/app/onboarding.tsx`, `mobile/src/components/ui/WelcomeHeroIllustration.tsx`)**: Replaced the 3-card auto-advancing carousel with a single editorial welcome screen featuring the Cashflow brand header, an integrated `Auto` / `Light` / `Dark` theme selector pill, a custom theme-adaptive SVG illustration (`MoMo`, `Bank`, and `Cash` streams converging into a `Safe to spend` + `Bills set aside` ledger view), `"Your money, in one clear view."` headline, `"Get started"` and `"Log in"` actions, and a truthful Privacy & Terms modal.
+- **Splash-to-welcome transition (`mobile/src/components/splash/BrandSplash.tsx`, `mobile/src/app/onboarding.tsx`)**: Smoothed `BrandSplash` exit cross-fade to `360ms` (with a `120ms` minimal opacity fade under Reduce Motion) and added non-blocking staggered entry motion on the welcome screen that respects `useReducedMotion()`.
+- **Theme & contrast fixes (`mobile/src/theme/tokens.ts`, `mobile/src/data/session.tsx`, `mobile/src/components/ui/CraftedPrimitives.tsx`, `mobile/src/app/profile.tsx`)**: Added `'system'` `ThemePreference` support via `useColorScheme()`, fixed dark-mode `PrimaryButton` / `SecondaryButton` boundary contrast and `ActivityIndicator` color (`#FFFFFF`), fixed dark-mode `"Forgot password?"` link contrast, and added `accessibilityRole="header"`, `accessibilityHint`, `accessibilityBusy`, and decorative hiding (`accessibilityElementsHidden` / `importantForAccessibility="no-hide-descendants"`).
+
+## 2026-12-20 — Inline category creation in Add & Plan
+
+- **Shared category persistence (`mobile/src/data/cache.ts`)**: Added `addCustomCategory(kind, name, isSubscription)` and routed `ensureSubscriptionCategory` through it so custom categories are deduplicated, persisted in SQLite `kv_cache`, and immediately available across screens.
+- **Inline `+ New` category creation (`mobile/src/app/add.tsx`, `mobile/src/app/plan.tsx`)**: Added an inline `+ New` chip and expandable inline input directly inside the category pickers on `Add` (Expense/Income) and `Plan` (Bill/Income), so users can create and auto-select a custom category without leaving their flow; switched `add.tsx` category loading to `useFocusEffect` to stay synced with `Manage categories`.
+
+## 2026-12-20 — Motion polish (audited & scoped)
+
+- Audited all 9 requested micro-interactions via parallel research subagents (`UI Surface & Motion Auditor` and `Motion & Package Feasibility Auditor`) against `mobile/` UI surfaces, installed packages (`react-native-reanimated` 4.7.1, `react-native-svg` 15.16.0), and `useReducedMotion()`.
+- Implemented `mobile/src/components/ui/MotionPrimitives.tsx`:
+  - `OdometerText` (digit-rolling currency totals) wired into `index.tsx`, `accounts.tsx`, `upcoming.tsx`, and `add.tsx`.
+  - `AnimatedCheckmark` (SVG circle + tick `strokeDashoffset` draw) wired into `add.tsx` and `onboarding.tsx`.
+  - `ToastProvider` / `useToast` (compressed-to-expanded toast stack) wired into `session.tsx`, `index.tsx`, `upcoming.tsx`, and `profile.tsx`.
+  - `ThemeWipeOverlay` (circular ink-spread theme transition from the Dark appearance switch) wired into `session.tsx` and `profile.tsx`.
+- Added Reanimated scroll-driven **Carousel depth** (`WelcomeDepthSlide`) in `onboarding.tsx` and **Delete collapse** (`FadeOut` + `LinearTransition`) in `categories.tsx`, `index.tsx`, and `upcoming.tsx`.
+- Deferred **Swipe actions** and skipped **Drag & lift** and **Avatar fan out** (no reorderable lists, no multi-user avatar stacks, and `react-native-gesture-handler` is not installed).
+
+## 2026-12-20 — Monthly subscriptions & due-date confirmation
+
+- Added `backend/migrations/0004_subscriptions.sql` (extending `commitments.kind` to allow `'subscription'` and adding `snoozed_until date`) and applied it to Neon `dev`.
+- Updated `backend/src/ledger.ts` and `backend/src/app.ts` so monthly commitments (including subscriptions) stay reserved without auto-deducting, auto-schedule the next month's occurrence on confirmation or unpaid skip (`addOneMonthIso` with end-of-month clamping), and support `POST /api/commitments/:id/snooze` ("Ask me later") and `POST /api/commitments/:id/unpaid` ("It has not been paid" with zero ledger deduction).
+- Added subscription creation (`mobile/src/app/plan.tsx`), a dedicated Subscriptions section (`mobile/src/app/upcoming.tsx`), and the due-date 3-choice prompt (`mobile/src/components/ui/SubscriptionPromptModal.tsx`, wired into `mobile/src/app/index.tsx` and `upcoming.tsx`).
+- Verified `backend` `npm run typecheck`, `backend` `npm test` (`2/2` passing against Neon `dev`), and `mobile` `npm run typecheck`, `npm run lint`, and `npx expo export --platform android`.
+
+## 2026-12-20 — Onboarding welcome & form UI polish
+
+- Centered the `Cashflow` logo lockup (`brandRow`) and hero copy on the welcome screen in `mobile/src/app/onboarding.tsx`, and added a subtle gold-tinted border to the example ledger card.
+- Refined `ProgressHeader` (`44x44` back touch target, slimmer `6px` progress track, pill percentage badge) and removed the redundant `"Recommended"` / `"One-tap sign in"` eyebrow row from the Google sign-in card.
+- Added local `FormField` and `AmountField` components in `mobile/src/app/onboarding.tsx` with active focus borders, `returnKeyType` + `ref` focus chaining, `autoComplete` / `textContentType` hints, a `44x44` password show/hide toggle, an inline register/sign-in mode switcher, and `accessibilityLiveRegion="polite"` error/notice banners.
+- Verified `cd mobile; npm run typecheck` (0 errors), `npm run lint` (0 errors, 6 pre-existing warnings in other screens), and `npx expo export --platform android` (1,751 modules, 4.5 MB Hermes bundle). Interactive rendering on Android hardware remains unverified.
+
 ## 2026-12-20 — Account deletion exit survey
 
 - Added `backend/migrations/0003_account_deletion_reasons.sql` (`account_deletion_feedback` table with `reason` and optional `details`, without storing `user_id` or PII) and updated `DELETE /api/account` in `backend/src/app.ts` to record optional exit feedback transactionally while deleting the user.

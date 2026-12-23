@@ -1,12 +1,5 @@
-import { config } from 'dotenv';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import './env.js';
 import { Pool, type PoolClient } from 'pg';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Load repo-root .env.local (populated by `neon init` / `neon checkout`), then local .env
-config({ path: path.resolve(__dirname, '../../.env.local') });
-config({ path: path.resolve(__dirname, '../.env') });
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
@@ -15,8 +8,9 @@ if (!connectionString) {
 
 export const pool = new Pool({
   connectionString,
-  ssl: { rejectUnauthorized: false },
+  ssl: connectionString.includes('localhost') || connectionString.includes('127.0.0.1') ? false : true,
   max: 10,
+  connectionTimeoutMillis: 8000,
 });
 
 export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {

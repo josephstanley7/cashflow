@@ -114,14 +114,15 @@ export function BrandSplash({
     if (!ready || !laidOut || (!emblemLoaded && !failed && !skip) || (!settled && !staticOnly)) {
       return;
     }
-    if (reduced !== false || mode === 'reduced') {
+    if (mode === 'reduced') {
       onDone();
       return;
     }
+    const exitDuration = reduced !== false ? 120 : 360;
     const exit = Animated.timing(overlayOpacity, {
       toValue: 0,
-      duration: 180,
-      easing: Easing.out(Easing.quad),
+      duration: exitDuration,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
       isInteraction: false,
     });

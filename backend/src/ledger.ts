@@ -45,6 +45,48 @@ async function withIdempotency(
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+function assertValidIsoDate(val: unknown, errorCode = 'invalid_date'): string {
+  if (typeof val !== 'string' || !DATE_RE.test(val)) throw new DomainError(errorCode);
+  const parsed = new Date(`${val}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== val) {
+    throw new DomainError(errorCode);
+  }
+  return val;
+}
+
+function normalizeOptionalText(val: unknown, maxLength: number, errorCode: string): string | null {
+  if (val === undefined || val === null) return null;
+  if (typeof val !== 'string') throw new DomainError(errorCode);
+  const trimmed = val.trim();
+  if (trimmed.length > maxLength) throw new DomainError(errorCode);
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+async function lockAccountsForUpdate(
+  client: PoolClient,
+  userId: string,
+  accountId: string,
+  destinationId: string | null
+): Promise<void> {
+  const ids = destinationId ? [accountId, destinationId].sort() : [accountId];
+  for (const id of ids) {
+    const res = await client.query(
+      `select 1 from public.accounts where id = $1 and user_id = $2 and archived_at is null for update`,
+      [id, userId]
+    );
+    if (!res.rowCount) {
+      throw new DomainError(id === destinationId ? 'destination_unavailable' : 'account_unavailable', 404);
+    }
+  }
+}
+
+function addOneMonthIso(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const lastDayOfTarget = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(d, lastDayOfTarget);
+  return new Date(Date.UTC(y, m, clampedDay)).toISOString().slice(0, 10);
+}
+
 export async function createAccount(
   userId: string,
   input: {
@@ -129,22 +171,22 @@ export async function postTransaction(
     destinationId = assertUuid(input.destinationId, 'destinationId');
     if (destinationId === accountId) throw new DomainError('same_transfer_account');
   }
+  const financialDate =
+    input.financialDate !== undefined && input.financialDate !== null
+      ? assertValidIsoDate(input.financialDate, 'invalid_financial_date')
+      : null;
+  const source = input.source ?? 'manual';
+  if (!['manual', 'import', 'commitment', 'reconciliation'].includes(source)) {
+    throw new DomainError('invalid_source');
+  }
+  const category = normalizeOptionalText(input.category, 80, 'invalid_category');
+  const note = normalizeOptionalText(input.note, 280, 'invalid_note');
 
   return withTransaction((client) =>
     withIdempotency(client, userId, requestId, 'post_transaction', async () => {
-      const acc = await client.query(
-        `select 1 from public.accounts where id = $1 and user_id = $2 and archived_at is null`,
-        [accountId, userId]
-      );
-      if (!acc.rowCount) throw new DomainError('account_unavailable', 404);
+      await lockAccountsForUpdate(client, userId, accountId, destinationId);
 
       if (destinationId) {
-        const dest = await client.query(
-          `select 1 from public.accounts where id = $1 and user_id = $2 and archived_at is null`,
-          [destinationId, userId]
-        );
-        if (!dest.rowCount) throw new DomainError('destination_unavailable', 404);
-
         const balRes = await client.query<{ balance_pesewas: string }>(
           `select balance_pesewas from public.account_balances where id = $1 and user_id = $2`,
           [accountId, userId]
@@ -163,10 +205,10 @@ export async function postTransaction(
           userId,
           input.kind,
           input.amountPesewas,
-          input.financialDate ?? null,
-          input.category ?? null,
-          input.note ?? null,
-          input.source ?? 'manual',
+          financialDate,
+          category,
+          note,
+          source,
         ]
       );
       const txId = tx.rows[0].id;
@@ -192,7 +234,7 @@ export async function createCommitment(
   userId: string,
   input: {
     requestId: string;
-    kind: 'bill' | 'debt' | 'expected_income';
+    kind: 'bill' | 'debt' | 'expected_income' | 'subscription';
     title: string;
     counterparty?: string | null;
     amountPesewas: number;
@@ -206,13 +248,37 @@ export async function createCommitment(
   const requestId = assertUuid(input.requestId);
   const title = (input.title || '').trim();
   if (title.length < 1 || title.length > 120) throw new DomainError('invalid_title');
-  if (!['bill', 'debt', 'expected_income'].includes(input.kind)) throw new DomainError('invalid_commitment_kind');
+  if (!['bill', 'debt', 'expected_income', 'subscription'].includes(input.kind)) {
+    throw new DomainError('invalid_commitment_kind');
+  }
   if (!Number.isSafeInteger(input.amountPesewas) || input.amountPesewas <= 0) throw new DomainError('invalid_amount');
   const interestPesewas = input.interestPesewas ?? 0;
   if (!Number.isSafeInteger(interestPesewas) || interestPesewas < 0) throw new DomainError('invalid_interest');
+  const interestMode = input.interestMode ?? null;
+  if (interestMode !== null && !['once', 'per_repayment'].includes(interestMode)) {
+    throw new DomainError('invalid_interest_mode');
+  }
+  if (
+    input.recurrence !== undefined &&
+    input.recurrence !== null &&
+    !['once', 'monthly', 'termly', 'flexible'].includes(input.recurrence)
+  ) {
+    throw new DomainError('invalid_recurrence');
+  }
+  const dueDate = assertValidIsoDate(input.dueDate, 'invalid_due_date');
+  const defaultAccountId = input.defaultAccountId ? assertUuid(input.defaultAccountId, 'defaultAccountId') : null;
+  const recurrence = input.kind === 'subscription' ? 'monthly' : (input.recurrence ?? 'once');
 
   return withTransaction((client) =>
     withIdempotency(client, userId, requestId, 'create_commitment', async () => {
+      if (defaultAccountId) {
+        const acc = await client.query(
+          `select 1 from public.accounts where id = $1 and user_id = $2 and archived_at is null`,
+          [defaultAccountId, userId]
+        );
+        if (!acc.rowCount) throw new DomainError('account_unavailable', 404);
+      }
+
       const res = await client.query<{ id: string }>(
         `insert into public.commitments(
            user_id, kind, title, counterparty, amount_pesewas, interest_pesewas, interest_mode,
@@ -226,10 +292,10 @@ export async function createCommitment(
           input.counterparty ?? null,
           input.amountPesewas,
           interestPesewas,
-          input.interestMode ?? null,
-          input.dueDate,
-          input.recurrence ?? 'once',
-          input.defaultAccountId ?? null,
+          interestMode,
+          dueDate,
+          recurrence,
+          defaultAccountId,
         ]
       );
       return res.rows[0].id;
@@ -245,22 +311,40 @@ export async function confirmCommitment(
   const requestId = assertUuid(input.requestId);
   const cId = assertUuid(commitmentId, 'commitmentId');
   const accountId = assertUuid(input.accountId, 'accountId');
+  const financialDate =
+    input.financialDate !== undefined && input.financialDate !== null
+      ? assertValidIsoDate(input.financialDate, 'invalid_financial_date')
+      : null;
 
   return withTransaction((client) =>
     withIdempotency(client, userId, requestId, 'confirm_commitment', async () => {
       const rowRes = await client.query<{
         id: string;
-        kind: 'bill' | 'debt' | 'expected_income';
+        kind: 'bill' | 'debt' | 'expected_income' | 'subscription';
         title: string;
+        counterparty: string | null;
         amount_pesewas: string;
+        interest_pesewas: string;
+        interest_mode: 'once' | 'per_repayment' | null;
+        due_date: string;
+        recurrence: 'once' | 'monthly' | 'termly' | 'flexible';
+        default_account_id: string | null;
         status: string;
-      }>(`select id, kind, title, amount_pesewas, status from public.commitments where id = $1 and user_id = $2 for update`, [
-        cId,
-        userId,
-      ]);
+      }>(
+        `select id, kind, title, counterparty, amount_pesewas, interest_pesewas, interest_mode,
+                due_date::text as due_date, recurrence, default_account_id, status
+         from public.commitments where id = $1 and user_id = $2 for update`,
+        [cId, userId]
+      );
       if (!rowRes.rowCount) throw new DomainError('commitment_not_found', 404);
       const item = rowRes.rows[0];
       if (item.status !== 'pending') throw new DomainError('commitment_already_resolved', 409);
+      if (item.interest_mode !== null && !['once', 'per_repayment'].includes(item.interest_mode)) {
+        throw new DomainError('invalid_interest_mode');
+      }
+      if (!['once', 'monthly', 'termly', 'flexible'].includes(item.recurrence)) {
+        throw new DomainError('invalid_recurrence');
+      }
 
       const acc = await client.query(
         `select 1 from public.accounts where id = $1 and user_id = $2 and archived_at is null`,
@@ -272,11 +356,13 @@ export async function confirmCommitment(
       if (!Number.isSafeInteger(amount) || amount <= 0) throw new DomainError('invalid_amount');
 
       const txKind = item.kind === 'expected_income' ? 'income' : 'expense';
+      const category =
+        item.kind === 'debt' ? 'Debt repayment' : item.kind === 'subscription' ? 'Subscription' : item.title;
       const tx = await client.query<{ id: string }>(
         `insert into public.ledger_transactions(user_id, kind, amount_pesewas, financial_date, category, note, source)
          values ($1, $2, $3, coalesce($4::date, current_date), $5, $6, 'commitment')
          returning id`,
-        [userId, txKind, amount, input.financialDate ?? null, item.kind === 'debt' ? 'Debt repayment' : item.title, item.title]
+        [userId, txKind, amount, financialDate, category, item.title]
       );
       const txId = tx.rows[0].id;
       await client.query(
@@ -287,10 +373,123 @@ export async function confirmCommitment(
 
       const nextStatus = item.kind === 'expected_income' ? 'received' : 'paid';
       await client.query(
-        `update public.commitments set status = $1, resolved_transaction_id = $2 where id = $3 and user_id = $4`,
+        `update public.commitments set status = $1, resolved_transaction_id = $2, snoozed_until = null where id = $3 and user_id = $4`,
         [nextStatus, txId, cId, userId]
       );
+
+      if (item.recurrence === 'monthly') {
+        const nextDue = addOneMonthIso(item.due_date);
+        const nextInterestPesewas = item.interest_mode === 'once' ? 0 : Number(item.interest_pesewas);
+        const nextInterestMode = item.interest_mode === 'once' ? null : item.interest_mode;
+        await client.query(
+          `insert into public.commitments(
+             user_id, kind, title, counterparty, amount_pesewas, interest_pesewas, interest_mode,
+             due_date, recurrence, default_account_id
+           ) values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10)`,
+          [
+            userId,
+            item.kind,
+            item.title,
+            item.counterparty,
+            Number(item.amount_pesewas),
+            nextInterestPesewas,
+            nextInterestMode,
+            nextDue,
+            item.recurrence,
+            item.default_account_id,
+          ]
+        );
+      }
+
       return txId;
+    })
+  );
+}
+
+export async function snoozeCommitment(userId: string, commitmentId: string, days = 1) {
+  const cId = assertUuid(commitmentId, 'commitmentId');
+  const clampedDays = Math.min(14, Math.max(1, Math.trunc(days)));
+  return withTransaction(async (client) => {
+    const res = await client.query<{ id: string; snoozed_until: string }>(
+      `update public.commitments
+       set snoozed_until = (current_date + $3::int)
+       where id = $1 and user_id = $2 and status = 'pending'
+       returning id, snoozed_until::text as snoozed_until`,
+      [cId, userId, clampedDays]
+    );
+    if (!res.rowCount) throw new DomainError('commitment_not_found', 404);
+    return { id: res.rows[0].id, snoozedUntil: res.rows[0].snoozed_until };
+  });
+}
+
+export async function markCommitmentUnpaid(
+  userId: string,
+  commitmentId: string,
+  input: { requestId: string }
+) {
+  const requestId = assertUuid(input.requestId);
+  const cId = assertUuid(commitmentId, 'commitmentId');
+
+  return withTransaction((client) =>
+    withIdempotency(client, userId, requestId, 'unpaid_commitment', async () => {
+      const rowRes = await client.query<{
+        id: string;
+        kind: 'bill' | 'debt' | 'expected_income' | 'subscription';
+        title: string;
+        counterparty: string | null;
+        amount_pesewas: string;
+        interest_pesewas: string;
+        interest_mode: 'once' | 'per_repayment' | null;
+        due_date: string;
+        recurrence: 'once' | 'monthly' | 'termly' | 'flexible';
+        default_account_id: string | null;
+        status: string;
+      }>(
+        `select id, kind, title, counterparty, amount_pesewas, interest_pesewas, interest_mode,
+                due_date::text as due_date, recurrence, default_account_id, status
+         from public.commitments where id = $1 and user_id = $2 for update`,
+        [cId, userId]
+      );
+      if (!rowRes.rowCount) throw new DomainError('commitment_not_found', 404);
+      const item = rowRes.rows[0];
+      if (item.status !== 'pending') throw new DomainError('commitment_already_resolved', 409);
+      if (item.interest_mode !== null && !['once', 'per_repayment'].includes(item.interest_mode)) {
+        throw new DomainError('invalid_interest_mode');
+      }
+      if (!['once', 'monthly', 'termly', 'flexible'].includes(item.recurrence)) {
+        throw new DomainError('invalid_recurrence');
+      }
+
+      await client.query(
+        `update public.commitments set status = 'dismissed', snoozed_until = null where id = $1 and user_id = $2`,
+        [cId, userId]
+      );
+
+      if (item.recurrence === 'monthly') {
+        const nextDue = addOneMonthIso(item.due_date);
+        const nextRes = await client.query<{ id: string }>(
+          `insert into public.commitments(
+             user_id, kind, title, counterparty, amount_pesewas, interest_pesewas, interest_mode,
+             due_date, recurrence, default_account_id
+           ) values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10)
+           returning id`,
+          [
+            userId,
+            item.kind,
+            item.title,
+            item.counterparty,
+            Number(item.amount_pesewas),
+            Number(item.interest_pesewas),
+            item.interest_mode,
+            nextDue,
+            item.recurrence,
+            item.default_account_id,
+          ]
+        );
+        return nextRes.rows[0].id;
+      }
+
+      return cId;
     })
   );
 }
@@ -306,6 +505,8 @@ export async function reconcileAccount(
 
   return withTransaction((client) =>
     withIdempotency(client, userId, requestId, 'reconcile_account', async () => {
+      await lockAccountsForUpdate(client, userId, accId, null);
+
       const balRes = await client.query<{ balance_pesewas: string }>(
         `select balance_pesewas from public.account_balances where id = $1 and user_id = $2 and archived_at is null`,
         [accId, userId]
@@ -358,6 +559,12 @@ export async function updateTransaction(
   if (!Number.isSafeInteger(input.amountPesewas) || input.amountPesewas <= 0) {
     throw new DomainError('invalid_amount');
   }
+  const financialDate =
+    input.financialDate !== undefined && input.financialDate !== null
+      ? assertValidIsoDate(input.financialDate, 'invalid_financial_date')
+      : null;
+  const category = normalizeOptionalText(input.category, 80, 'invalid_category');
+  const note = normalizeOptionalText(input.note, 280, 'invalid_note');
 
   return withTransaction(async (client) => {
     const existing = await client.query<{ kind: string }>(
@@ -370,31 +577,33 @@ export async function updateTransaction(
       throw new DomainError('cannot_edit_system_transaction', 400);
     }
 
-    const acc = await client.query(
-      `select 1 from public.accounts where id = $1 and user_id = $2 and archived_at is null`,
-      [accountId, userId]
-    );
-    if (!acc.rowCount) throw new DomainError('account_unavailable', 404);
-
     let destinationId: string | null = null;
     if (kind === 'transfer') {
       destinationId = assertUuid(input.destinationId, 'destinationId');
       if (destinationId === accountId) throw new DomainError('same_transfer_account');
-      const dest = await client.query(
-        `select 1 from public.accounts where id = $1 and user_id = $2 and archived_at is null`,
-        [destinationId, userId]
+    }
+
+    await lockAccountsForUpdate(client, userId, accountId, destinationId);
+
+    await client.query(`delete from public.account_effects where transaction_id = $1 and user_id = $2`, [txId, userId]);
+
+    if (destinationId) {
+      const balRes = await client.query<{ balance_pesewas: string }>(
+        `select balance_pesewas from public.account_balances where id = $1 and user_id = $2`,
+        [accountId, userId]
       );
-      if (!dest.rowCount) throw new DomainError('destination_unavailable', 404);
+      const available = Number(balRes.rows[0]?.balance_pesewas ?? 0);
+      if (input.amountPesewas > available) {
+        throw new DomainError('insufficient_balance', 400);
+      }
     }
 
     await client.query(
       `update public.ledger_transactions
        set amount_pesewas = $1, category = $2, note = $3, financial_date = coalesce($4::date, financial_date)
        where id = $5 and user_id = $6`,
-      [input.amountPesewas, input.category ?? null, input.note ?? null, input.financialDate ?? null, txId, userId]
+      [input.amountPesewas, category, note, financialDate, txId, userId]
     );
-
-    await client.query(`delete from public.account_effects where transaction_id = $1 and user_id = $2`, [txId, userId]);
 
     const primarySigned = kind === 'income' ? input.amountPesewas : -input.amountPesewas;
     await client.query(
@@ -415,11 +624,95 @@ export async function updateTransaction(
 export async function deleteTransaction(userId: string, transactionId: string) {
   const txId = assertUuid(transactionId, 'transactionId');
   return withTransaction(async (client) => {
-    const res = await client.query(
-      `delete from public.ledger_transactions where id = $1 and user_id = $2 returning id`,
+    const existing = await client.query<{ kind: string; source: string }>(
+      `select kind, source from public.ledger_transactions where id = $1 and user_id = $2 for update`,
       [txId, userId]
     );
-    if (!res.rowCount) throw new DomainError('transaction_not_found', 404);
+    if (!existing.rowCount) throw new DomainError('transaction_not_found', 404);
+    const { kind, source } = existing.rows[0];
+    if (kind === 'adjustment' || kind === 'reversal' || source === 'commitment' || source === 'reconciliation') {
+      throw new DomainError('cannot_delete_system_transaction', 400);
+    }
+    await client.query(
+      `delete from public.ledger_transactions where id = $1 and user_id = $2`,
+      [txId, userId]
+    );
     return { id: txId, deleted: true };
   });
+}
+
+export async function reverseTransaction(
+  userId: string,
+  transactionId: string,
+  input: { requestId: string; reopenCommitment?: boolean }
+) {
+  const requestId = assertUuid(input.requestId);
+  const txId = assertUuid(transactionId, 'transactionId');
+
+  return withTransaction((client) =>
+    withIdempotency(client, userId, requestId, 'reverse_transaction', async () => {
+      const existing = await client.query<{
+        kind: string;
+        amount_pesewas: string;
+        category: string | null;
+        note: string | null;
+        source: string;
+      }>(
+        `select kind, amount_pesewas, category, note, source
+         from public.ledger_transactions
+         where id = $1 and user_id = $2 for update`,
+        [txId, userId]
+      );
+      if (!existing.rowCount) throw new DomainError('transaction_not_found', 404);
+      const orig = existing.rows[0];
+      if (orig.kind === 'reversal') {
+        throw new DomainError('cannot_reverse_reversal', 400);
+      }
+
+      const already = await client.query(
+        `select 1 from public.ledger_transactions where reversal_of = $1 and user_id = $2`,
+        [txId, userId]
+      );
+      if (already.rowCount) {
+        throw new DomainError('transaction_already_reversed', 409);
+      }
+
+      const effectsRes = await client.query<{ account_id: string; signed_pesewas: string }>(
+        `select account_id, signed_pesewas from public.account_effects where transaction_id = $1 and user_id = $2`,
+        [txId, userId]
+      );
+      const accountIds = Array.from(new Set(effectsRes.rows.map((e) => e.account_id))).sort();
+      for (const accId of accountIds) {
+        await client.query(`select 1 from public.accounts where id = $1 and user_id = $2 for update`, [accId, userId]);
+      }
+
+      const revNote = `Reversal of ${orig.note || orig.category || orig.kind}`.slice(0, 280);
+      const revTx = await client.query<{ id: string }>(
+        `insert into public.ledger_transactions(user_id, kind, amount_pesewas, financial_date, category, note, source, reversal_of)
+         values ($1, 'reversal', $2, current_date, 'Reversal', $3, $4, $5)
+         returning id`,
+        [userId, Number(orig.amount_pesewas), revNote, orig.source, txId]
+      );
+      const revId = revTx.rows[0].id;
+
+      for (const eff of effectsRes.rows) {
+        await client.query(
+          `insert into public.account_effects(user_id, transaction_id, account_id, signed_pesewas)
+           values ($1, $2, $3, $4)`,
+          [userId, revId, eff.account_id, -Number(eff.signed_pesewas)]
+        );
+      }
+
+      if (input.reopenCommitment !== false) {
+        await client.query(
+          `update public.commitments
+           set status = 'pending', resolved_transaction_id = null
+           where resolved_transaction_id = $1 and user_id = $2`,
+          [txId, userId]
+        );
+      }
+
+      return revId;
+    })
+  );
 }

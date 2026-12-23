@@ -4,17 +4,25 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import type { CommitmentItem } from './api';
 
-const PREFIX = 'cashflow-reminder:';
-const CHANNEL = 'cashflow-reminders';
+const CHANNEL = 'upcoming-reminders';
+const PREFIX = 'cashflow:reminder:';
 const DEFAULT_HOUR = 9;
 
-export type ReminderPreference = { enabled: boolean; hour: number };
+export interface ReminderPreference {
+  enabled: boolean;
+  hour: number;
+}
+
+export interface ReminderSyncResult {
+  scheduledCount: number;
+  failedCount: number;
+}
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowBanner: true,
     shouldShowList: true,
-    shouldPlaySound: false,
+    shouldPlaySound: true,
     shouldSetBadge: false,
   }),
 });
@@ -23,8 +31,32 @@ function preferenceKey(userId: string) {
   return `cashflow_reminder_preference_${userId}`;
 }
 
+async function readPreferenceRaw(key: string): Promise<string | null> {
+  try {
+    if (Platform.OS === 'web') {
+      return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    }
+    return await SecureStore.getItemAsync(key);
+  } catch {
+    return null;
+  }
+}
+
+async function writePreferenceRaw(key: string, value: string): Promise<void> {
+  try {
+    if (Platform.OS === 'web') {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+      return;
+    }
+    await SecureStore.setItemAsync(key, value);
+  } catch {
+    /* Ignore storage write failures cleanly. */
+  }
+}
+
 export async function getReminderPreference(userId: string): Promise<ReminderPreference> {
-  const raw = await SecureStore.getItemAsync(preferenceKey(userId));
+  if (!userId) return { enabled: false, hour: DEFAULT_HOUR };
+  const raw = await readPreferenceRaw(preferenceKey(userId));
   if (!raw) return { enabled: false, hour: DEFAULT_HOUR };
   try {
     const value = JSON.parse(raw) as ReminderPreference;
@@ -34,26 +66,43 @@ export async function getReminderPreference(userId: string): Promise<ReminderPre
 }
 
 export async function saveReminderPreference(userId: string, value: ReminderPreference) {
-  await SecureStore.setItemAsync(preferenceKey(userId), JSON.stringify(value));
+  if (!userId) return;
+  await writePreferenceRaw(preferenceKey(userId), JSON.stringify(value));
+}
+
+async function ensureNotificationChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    await Notifications.setNotificationChannelAsync(CHANNEL, {
+      name: 'Money reminders',
+      description: 'Private reminders for upcoming items',
+      importance: AndroidImportance.HIGH,
+      lockscreenVisibility: AndroidNotificationVisibility.PRIVATE,
+      sound: 'default',
+    });
+  } catch {
+    /* Channel setup is unsupported in some environments like web/Expo Go remote fallback. */
+  }
 }
 
 export async function getReminderPermission(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
-  return (await Notifications.getPermissionsAsync()).granted;
+  try {
+    return (await Notifications.getPermissionsAsync()).granted;
+  } catch {
+    return false;
+  }
 }
 
 export async function requestReminderPermission(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(CHANNEL, {
-      name: 'Money reminders',
-      description: 'Private reminders for upcoming items',
-      importance: AndroidImportance.DEFAULT,
-      lockscreenVisibility: AndroidNotificationVisibility.PRIVATE,
-    });
+  await ensureNotificationChannel();
+  try {
+    const existing = await Notifications.getPermissionsAsync();
+    return existing.granted || (await Notifications.requestPermissionsAsync()).granted;
+  } catch {
+    return false;
   }
-  const existing = await Notifications.getPermissionsAsync();
-  return existing.granted || (await Notifications.requestPermissionsAsync()).granted;
 }
 
 function notificationId(userId: string, commitmentId: string) {
@@ -63,67 +112,130 @@ function notificationId(userId: string, commitmentId: string) {
 function reminderDate(dueDate: string, hour: number): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dueDate);
   if (!match) return null;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), hour);
-  if (date.getFullYear() !== Number(match[1]) || date.getMonth() !== Number(match[2]) - 1 || date.getDate() !== Number(match[3])) return null;
-  return date > new Date() ? date : null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const date = new Date(y, m - 1, d, hour);
+  if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return null;
+
+  const now = new Date();
+  if (date > now) return date;
+
+  // If the item is due today (local calendar day) and 9:00 AM already passed, remind in 5 minutes.
+  if (now.getFullYear() === y && now.getMonth() === m - 1 && now.getDate() === d) {
+    return new Date(now.getTime() + 5 * 60_000);
+  }
+  return null;
 }
 
-let syncQueue = Promise.resolve();
+let syncQueue: Promise<ReminderSyncResult> = Promise.resolve({ scheduledCount: 0, failedCount: 0 });
 
-export function syncReminders(userId: string, items: CommitmentItem[], preference: ReminderPreference): Promise<void> {
-  const work = async () => {
-    if (Platform.OS === 'web') return;
+export async function ensureRemindersEnabled(userId: string): Promise<ReminderPreference> {
+  const existing = await getReminderPreference(userId);
+  if (existing.enabled) {
+    await requestReminderPermission().catch(() => false);
+    return existing;
+  }
+  const granted = await requestReminderPermission();
+  if (!granted) return existing;
+  const next = { enabled: true, hour: existing.hour };
+  await saveReminderPreference(userId, next);
+  return next;
+}
+
+function effectiveDateForReminder(item: CommitmentItem): string {
+  const due = (item.dueDate || '').slice(0, 10);
+  const snoozed = (item.snoozedUntil || '').slice(0, 10);
+  return snoozed && snoozed > due ? snoozed : due;
+}
+
+export function syncReminders(
+  userId: string,
+  items: CommitmentItem[],
+  preference: ReminderPreference
+): Promise<ReminderSyncResult> {
+  const work = async (): Promise<ReminderSyncResult> => {
+    if (Platform.OS === 'web') return { scheduledCount: 0, failedCount: 0 };
+    await ensureNotificationChannel();
     const scheduled = (await Notifications.getAllScheduledNotificationsAsync()).filter((r) => r.identifier.startsWith(PREFIX));
-    const desired = new Map<string, Date>();
+    const desired = new Map<string, { date: Date; kind: CommitmentItem['kind']; title: string; commitmentId: string }>();
     const allowed = preference.enabled && await getReminderPermission();
     if (allowed) {
       for (const item of items) {
         if (item.status !== 'pending') continue;
-        const date = reminderDate(item.dueDate, preference.hour);
-        if (date) desired.set(notificationId(userId, item.id), date);
+        const date = reminderDate(effectiveDateForReminder(item), preference.hour);
+        if (date) desired.set(notificationId(userId, item.id), { date, kind: item.kind, title: item.title, commitmentId: item.id });
       }
     }
+    let alreadyScheduled = 0;
     for (const request of scheduled) {
       const target = desired.get(request.identifier);
       const when = request.content.data?.dueAt;
-      if (!target || when !== target.toISOString()) {
-        await Notifications.cancelScheduledNotificationAsync(request.identifier);
+      if (!target || when !== target.date.toISOString()) {
+        await Notifications.cancelScheduledNotificationAsync(request.identifier).catch(() => {});
       } else {
         desired.delete(request.identifier);
+        alreadyScheduled += 1;
       }
     }
+    let newlyScheduled = 0;
+    let failedCount = 0;
     for (const [identifier, target] of desired) {
-      await Notifications.scheduleNotificationAsync({
-        identifier,
-        content: {
-          title: 'Cashflow reminder',
-          body: 'An upcoming item needs your review.',
-          data: { route: '/upcoming', dueAt: target.toISOString() },
-          sound: false,
-        },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: target, channelId: CHANNEL },
-      });
+      const isSub = target.kind === 'subscription';
+      const content: Notifications.NotificationContentInput = {
+        title: isSub ? 'Subscription check-in' : 'Cashflow reminder',
+        body: isSub
+          ? `${target.title} is due. Tap to confirm if it has been paid.`
+          : `${target.title} needs your review.`,
+        data: { route: '/upcoming', commitmentId: target.commitmentId, dueAt: target.date.toISOString() },
+        sound: true,
+      };
+      try {
+        await Notifications.scheduleNotificationAsync({
+          identifier,
+          content,
+          trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: target.date, channelId: CHANNEL },
+        });
+        newlyScheduled += 1;
+      } catch {
+        // Android 14+ may deny exact DATE alarms; fall back to an inexact TIME_INTERVAL trigger.
+        const seconds = Math.max(60, Math.round((target.date.getTime() - Date.now()) / 1000));
+        try {
+          await Notifications.scheduleNotificationAsync({
+            identifier,
+            content,
+            trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds, channelId: CHANNEL },
+          });
+          newlyScheduled += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
     }
+    return { scheduledCount: alreadyScheduled + newlyScheduled, failedCount };
   };
-  syncQueue = syncQueue.then(work, work);
-  return syncQueue;
+  const next = syncQueue.then(work, work);
+  syncQueue = next;
+  return next;
 }
 
 export function clearReminders(): Promise<void> {
-  const work = async () => {
-    if (Platform.OS === 'web') return;
+  const work = async (): Promise<ReminderSyncResult> => {
+    if (Platform.OS === 'web') return { scheduledCount: 0, failedCount: 0 };
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-    await Promise.all(scheduled.filter((r) => r.identifier.startsWith(PREFIX)).map((r) => Notifications.cancelScheduledNotificationAsync(r.identifier)));
+    await Promise.all(
+      scheduled
+        .filter((r) => r.identifier.startsWith(PREFIX))
+        .map((r) => Notifications.cancelScheduledNotificationAsync(r.identifier).catch(() => {}))
+    );
+    return { scheduledCount: 0, failedCount: 0 };
   };
-  syncQueue = syncQueue.then(work, work);
-  return syncQueue;
+  const next = syncQueue.then(work, work);
+  syncQueue = next;
+  return next.then(() => undefined);
 }
 
-export function cancelCommitmentReminder(userId: string, commitmentId: string): Promise<void> {
-  const work = async () => {
-    if (Platform.OS === 'web') return;
-    await Notifications.cancelScheduledNotificationAsync(notificationId(userId, commitmentId));
-  };
-  syncQueue = syncQueue.then(work, work);
-  return syncQueue;
+export async function cancelCommitmentReminder(userId: string, commitmentId: string): Promise<void> {
+  if (Platform.OS === 'web') return;
+  await Notifications.cancelScheduledNotificationAsync(notificationId(userId, commitmentId)).catch(() => {});
 }

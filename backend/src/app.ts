@@ -1,10 +1,10 @@
 import { bodyLimit } from 'hono/body-limit';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { OAuth2Client } from 'google-auth-library';
 import nodemailer from 'nodemailer';
 import crypto from 'node:crypto';
-import { hashPassword, requireAuth, signToken, verifyPassword, type AuthEnv } from './auth.js';
+import { getAuthSecret, hashPassword, requireAuth, signToken, verifyPassword, type AuthEnv } from './auth.js';
 import { pool } from './db.js';
 import { approveStatement } from './statement-import.js';
 import {
@@ -13,19 +13,75 @@ import {
   createAccount,
   createCommitment,
   deleteTransaction,
+  markCommitmentUnpaid,
+  snoozeCommitment,
   DomainError,
   postTransaction,
   reconcileAccount,
+  reverseTransaction,
   updateTransaction,
 } from './ledger.js';
 
+const googleOAuthClient = new OAuth2Client();
+
+async function readJsonObject<T extends Record<string, unknown> = Record<string, unknown>>(c: Context): Promise<T> {
+  let parsed: unknown;
+  try {
+    parsed = await c.req.json();
+  } catch {
+    throw new DomainError('invalid_json', 400);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new DomainError('invalid_json', 400);
+  }
+  return parsed as T;
+}
+
+function getClientIp(c: Context): string {
+  const forwarded = c.req.header('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return c.req.header('x-real-ip')?.trim() || 'unknown';
+}
+
 export function createApp() {
   const app = new Hono<AuthEnv>();
-  app.use('*', cors());
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((v) => v.trim())
+    .filter(Boolean);
+  app.use(
+    '*',
+    cors({
+      origin: allowedOrigins.length > 0 ? allowedOrigins : '*',
+    })
+  );
+
+  const authRateLimitStore = new Map<string, { count: number; resetAt: number }>();
+  const checkAuthRateLimit = (key: string, maxRequests: number, windowMs = 15 * 60 * 1000): boolean => {
+    const now = Date.now();
+    if (authRateLimitStore.size > 2000) {
+      for (const [entryKey, entry] of authRateLimitStore.entries()) {
+        if (entry.resetAt <= now) authRateLimitStore.delete(entryKey);
+      }
+    }
+    const existing = authRateLimitStore.get(key);
+    if (!existing || existing.resetAt <= now) {
+      authRateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (existing.count >= maxRequests) {
+      return false;
+    }
+    existing.count += 1;
+    return true;
+  };
 
   app.onError((err, c) => {
     if (err instanceof DomainError) {
-      return c.json({ error: err.code }, err.status as 400 | 401 | 404 | 409);
+      return c.json({ error: err.code }, err.status as 400 | 401 | 404 | 409 | 429);
     }
     console.error('Unhandled API error:', err instanceof Error ? err.message : err);
     return c.json({ error: 'internal_error' }, 500);
@@ -37,12 +93,24 @@ export function createApp() {
   });
 
   // --- Auth ---
-  app.post('/auth/register', async (c) => {
-    const body = await c.req.json<{ email?: string; displayName?: string; password?: string }>();
-    const email = (body.email || '').trim().toLowerCase();
-    const displayName = (body.displayName || '').trim();
-    const password = body.password || '';
-    if (!email.includes('@') || displayName.length < 1 || password.length < 8) {
+  const authBodyLimit = bodyLimit({
+    maxSize: 16 * 1024,
+    onError: (c) => c.json({ error: 'payload_too_large' }, 413),
+  });
+
+  app.post('/auth/register', authBodyLimit, async (c) => {
+    const ip = getClientIp(c);
+    if (!checkAuthRateLimit(`register:ip:${ip}`, 20)) {
+      return c.json({ error: 'rate_limit_exceeded' }, 429);
+    }
+    const body = await readJsonObject<{ email?: unknown; displayName?: unknown; password?: unknown }>(c);
+    const email = (typeof body.email === 'string' ? body.email : '').trim().toLowerCase();
+    const displayName = (typeof body.displayName === 'string' ? body.displayName : '').trim();
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (email && !checkAuthRateLimit(`register:email:${email}`, 10)) {
+      return c.json({ error: 'rate_limit_exceeded' }, 429);
+    }
+    if (!email.includes('@') || email.length > 254 || displayName.length < 1 || displayName.length > 80 || password.length < 8 || password.length > 128) {
       return c.json({ error: 'invalid_registration_input' }, 400);
     }
     const existing = await pool.query('select 1 from public.app_users where email = $1', [email]);
@@ -50,44 +118,68 @@ export function createApp() {
       return c.json({ error: 'email_already_registered' }, 409);
     }
     const passwordHash = await hashPassword(password);
-    const res = await pool.query<{ id: string; email: string; display_name: string; session_version: number }>(
-      `insert into public.app_users(email, display_name, password_hash) values ($1, $2, $3)
-       returning id, email, display_name, session_version`,
-      [email, displayName, passwordHash]
-    );
-    const user = res.rows[0];
-    return c.json({ token: signToken(user.id, undefined, user.session_version), user: { id: user.id, email: user.email, displayName: user.display_name } }, 201);
+    try {
+      const res = await pool.query<{ id: string; email: string; display_name: string; session_version: number }>(
+        `insert into public.app_users(email, display_name, password_hash) values ($1, $2, $3)
+         returning id, email, display_name, session_version`,
+        [email, displayName, passwordHash]
+      );
+      const user = res.rows[0];
+      return c.json({ token: signToken(user.id, undefined, user.session_version), user: { id: user.id, email: user.email, displayName: user.display_name } }, 201);
+    } catch (err) {
+      if ((err as { code?: string })?.code === '23505') {
+        return c.json({ error: 'email_already_registered' }, 409);
+      }
+      throw err;
+    }
   });
 
-  app.post('/auth/login', async (c) => {
-    const body = await c.req.json<{ email?: string; password?: string }>();
-    const email = (body.email || '').trim().toLowerCase();
-    const password = body.password || '';
+  app.post('/auth/login', authBodyLimit, async (c) => {
+    const ip = getClientIp(c);
+    if (!checkAuthRateLimit(`login:ip:${ip}`, 30)) {
+      return c.json({ error: 'rate_limit_exceeded' }, 429);
+    }
+    const body = await readJsonObject<{ email?: unknown; password?: unknown }>(c);
+    const email = (typeof body.email === 'string' ? body.email : '').trim().toLowerCase();
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (email && !checkAuthRateLimit(`login:email:${email}`, 15)) {
+      return c.json({ error: 'rate_limit_exceeded' }, 429);
+    }
+    if (!email || !password || password.length > 128) {
+      return c.json({ error: 'invalid_credentials' }, 401);
+    }
     const res = await pool.query<{ id: string; email: string; display_name: string; password_hash: string | null; session_version: number }>(
       `select id, email, display_name, password_hash, session_version from public.app_users where email = $1`,
       [email]
     );
     if (!res.rowCount) return c.json({ error: 'invalid_credentials' }, 401);
     const user = res.rows[0];
-    if (!user.password_hash) return c.json({ error: 'use_google_sign_in' }, 401);
+    if (!user.password_hash) return c.json({ error: 'invalid_credentials' }, 401);
     const valid = await verifyPassword(password, user.password_hash);
     if (!valid) return c.json({ error: 'invalid_credentials' }, 401);
     return c.json({ token: signToken(user.id, undefined, user.session_version), user: { id: user.id, email: user.email, displayName: user.display_name } });
   });
 
-  app.post('/auth/google', bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
-    const body = await c.req.json<{ idToken?: string }>();
+  app.post('/auth/google', authBodyLimit, async (c) => {
+    const ip = getClientIp(c);
+    if (!checkAuthRateLimit(`google:ip:${ip}`, 30)) {
+      return c.json({ error: 'rate_limit_exceeded' }, 429);
+    }
+    const body = await readJsonObject<{ idToken?: unknown }>(c);
     const clientIds = (process.env.GOOGLE_CLIENT_IDS || '').split(',').map((v) => v.trim()).filter(Boolean);
     if (!clientIds.length) return c.json({ error: 'google_sign_in_not_configured' }, 503);
-    if (!body.idToken || body.idToken.length > 12_000) return c.json({ error: 'invalid_google_token' }, 400);
+    if (typeof body.idToken !== 'string' || !body.idToken || body.idToken.length > 12_000) return c.json({ error: 'invalid_google_token' }, 400);
     let ticket;
     try {
-      ticket = await new OAuth2Client().verifyIdToken({ idToken: body.idToken, audience: clientIds });
+      ticket = await googleOAuthClient.verifyIdToken({ idToken: body.idToken, audience: clientIds });
     } catch {
       return c.json({ error: 'invalid_google_token' }, 401);
     }
     const claims = ticket.getPayload();
     if (!claims?.sub || !claims.email || claims.email_verified !== true) return c.json({ error: 'unverified_google_identity' }, 401);
+    if (!checkAuthRateLimit(`google:email:${claims.email.toLowerCase()}`, 15)) {
+      return c.json({ error: 'rate_limit_exceeded' }, 429);
+    }
     const client = await pool.connect();
     try {
       await client.query('begin');
@@ -121,7 +213,8 @@ export function createApp() {
   });
 
   app.post('/auth/recovery/request', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
-    const email = String((await c.req.json<{ email?: string }>()).email || '').trim().toLowerCase();
+    const body = await readJsonObject<{ email?: unknown }>(c);
+    const email = String(typeof body.email === 'string' ? body.email : '').trim().toLowerCase();
     if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return c.json({ error: 'invalid_email' }, 400);
     const smtpHost = process.env.SMTP_HOST;
     const smtpUser = process.env.SMTP_USER;
@@ -129,7 +222,7 @@ export function createApp() {
     const from = process.env.MAIL_FROM;
     const appUrl = process.env.APP_PUBLIC_URL;
     if (!smtpHost || !smtpUser || !smtpPass || !from || !appUrl) return c.json({ error: 'recovery_not_configured' }, 503);
-    const addressHash = crypto.createHmac('sha256', process.env.CASHFLOW_AUTH_SECRET || process.env.DATABASE_URL || 'cashflow-dev-secret').update(email).digest();
+    const addressHash = crypto.createHmac('sha256', getAuthSecret()).update(email).digest();
     const rate = await pool.query(`insert into public.password_recovery_limits(address_hash) values ($1)
       on conflict (address_hash) do update set
         request_count = case when password_recovery_limits.window_started_at < now() - interval '1 hour' then 1 else password_recovery_limits.request_count + 1 end,
@@ -158,9 +251,15 @@ export function createApp() {
     return c.json({ accepted: true, message: 'If a password account exists for that address, recovery instructions have been sent.' }, 202);
   });
 
-  app.post('/auth/recovery/complete', bodyLimit({ maxSize: 4 * 1024 }), async (c) => {
-    const body = await c.req.json<{ token?: string; password?: string }>();
-    if (!body.token || body.token.length > 128 || !body.password || body.password.length < 8 || body.password.length > 128) return c.json({ error: 'invalid_recovery_input' }, 400);
+  app.post('/auth/recovery/complete', authBodyLimit, async (c) => {
+    const ip = getClientIp(c);
+    if (!checkAuthRateLimit(`recovery_complete:ip:${ip}`, 15)) {
+      return c.json({ error: 'rate_limit_exceeded' }, 429);
+    }
+    const body = await readJsonObject<{ token?: unknown; password?: unknown }>(c);
+    if (typeof body.token !== 'string' || !body.token || body.token.length > 128 || typeof body.password !== 'string' || body.password.length < 8 || body.password.length > 128) {
+      return c.json({ error: 'invalid_recovery_input' }, 400);
+    }
     const digest = crypto.createHash('sha256').update(body.token).digest();
     const passwordHash = await hashPassword(body.password);
     const client = await pool.connect();
@@ -242,7 +341,8 @@ export function createApp() {
       ),
       pool.query(
         `select id, kind, title, counterparty, amount_pesewas::bigint as amount_pesewas, interest_pesewas::bigint as interest_pesewas,
-                interest_mode as "interestMode", due_date::text as "dueDate", recurrence, default_account_id as "defaultAccountId", status
+                interest_mode as "interestMode", due_date::text as "dueDate", recurrence, default_account_id as "defaultAccountId",
+                snoozed_until::text as "snoozedUntil", status
          from public.commitments where user_id = $1 and status = 'pending' order by due_date asc`,
         [userId]
       ),
@@ -268,8 +368,13 @@ export function createApp() {
       amountPesewas: Number(r.amount_pesewas),
       interestPesewas: Number(r.interest_pesewas),
     }));
+    const currentMonthYm = new Date().toISOString().slice(0, 7);
     const reservedPesewas = commitments
-      .filter((item) => item.kind === 'bill' || item.kind === 'debt')
+      .filter(
+        (item) =>
+          (item.kind === 'bill' || item.kind === 'debt' || item.kind === 'subscription') &&
+          (item.dueDate || '').slice(0, 7) <= currentMonthYm
+      )
       .reduce((acc, item) => acc + item.amountPesewas, 0);
     const availablePesewas = confirmedPesewas - reservedPesewas;
 
@@ -315,15 +420,7 @@ export function createApp() {
 
   app.post('/api/accounts', async (c) => {
     const userId = c.get('userId');
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: 'invalid_json_body' }, 400);
-    }
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return c.json({ error: 'invalid_json_body' }, 400);
-    }
+    const body = await readJsonObject(c);
     const res = await createAccount(userId, body as Parameters<typeof createAccount>[1]);
     return c.json(res, res.replayed ? 200 : 201);
   });
@@ -371,8 +468,8 @@ export function createApp() {
 
   app.post('/api/accounts/:id/reconcile', async (c) => {
     const userId = c.get('userId');
-    const body = await c.req.json();
-    const res = await reconcileAccount(userId, c.req.param('id'), body);
+    const body = await readJsonObject(c);
+    const res = await reconcileAccount(userId, c.req.param('id'), body as Parameters<typeof reconcileAccount>[2]);
     return c.json(res, res.replayed ? 200 : 201);
   });
 
@@ -420,8 +517,8 @@ export function createApp() {
 
   app.post('/api/transactions', async (c) => {
     const userId = c.get('userId');
-    const body = await c.req.json();
-    const res = await postTransaction(userId, body);
+    const body = await readJsonObject(c);
+    const res = await postTransaction(userId, body as Parameters<typeof postTransaction>[1]);
     return c.json(res, res.replayed ? 200 : 201);
   });
 
@@ -457,8 +554,8 @@ export function createApp() {
 
   app.patch('/api/transactions/:id', async (c) => {
     const userId = c.get('userId');
-    const body = await c.req.json();
-    const res = await updateTransaction(userId, c.req.param('id'), body);
+    const body = await readJsonObject(c);
+    const res = await updateTransaction(userId, c.req.param('id'), body as Parameters<typeof updateTransaction>[2]);
     return c.json(res);
   });
 
@@ -468,12 +565,20 @@ export function createApp() {
     return c.json(res);
   });
 
+  app.post('/api/transactions/:id/reverse', async (c) => {
+    const userId = c.get('userId');
+    const body = await readJsonObject(c);
+    const res = await reverseTransaction(userId, c.req.param('id'), body as Parameters<typeof reverseTransaction>[2]);
+    return c.json(res, res.replayed ? 200 : 201);
+  });
+
   // --- Commitments ---
   app.get('/api/commitments', async (c) => {
     const userId = c.get('userId');
     const res = await pool.query(
       `select id, kind, title, counterparty, amount_pesewas::bigint, interest_pesewas::bigint, interest_mode as "interestMode",
-              due_date::text as "dueDate", recurrence, default_account_id as "defaultAccountId", status, resolved_transaction_id as "resolvedTransactionId"
+              due_date::text as "dueDate", recurrence, default_account_id as "defaultAccountId",
+              snoozed_until::text as "snoozedUntil", status, resolved_transaction_id as "resolvedTransactionId"
        from public.commitments where user_id = $1 order by status asc, due_date asc`,
       [userId]
     );
@@ -488,15 +593,30 @@ export function createApp() {
 
   app.post('/api/commitments', async (c) => {
     const userId = c.get('userId');
-    const body = await c.req.json();
-    const res = await createCommitment(userId, body);
+    const body = await readJsonObject(c);
+    const res = await createCommitment(userId, body as Parameters<typeof createCommitment>[1]);
     return c.json(res, res.replayed ? 200 : 201);
   });
 
   app.post('/api/commitments/:id/confirm', async (c) => {
     const userId = c.get('userId');
-    const body = await c.req.json();
-    const res = await confirmCommitment(userId, c.req.param('id'), body);
+    const body = await readJsonObject(c);
+    const res = await confirmCommitment(userId, c.req.param('id'), body as Parameters<typeof confirmCommitment>[2]);
+    return c.json(res, res.replayed ? 200 : 201);
+  });
+
+  app.post('/api/commitments/:id/snooze', async (c) => {
+    const userId = c.get('userId');
+    const body = await readJsonObject<{ days?: unknown }>(c);
+    const days = typeof body.days === 'number' ? body.days : 1;
+    const res = await snoozeCommitment(userId, c.req.param('id'), days);
+    return c.json(res);
+  });
+
+  app.post('/api/commitments/:id/unpaid', async (c) => {
+    const userId = c.get('userId');
+    const body = await readJsonObject(c);
+    const res = await markCommitmentUnpaid(userId, c.req.param('id'), body as Parameters<typeof markCommitmentUnpaid>[2]);
     return c.json(res, res.replayed ? 200 : 201);
   });
 
@@ -516,7 +636,7 @@ export function createApp() {
     maxSize: 512_000,
     onError: (c) => c.json({ error: 'statement_too_large' }, 413),
   }), async (c) => {
-    const body: unknown = await c.req.json().catch(() => null);
+    const body = await readJsonObject(c);
     return c.json(await approveStatement(c.get('userId'), body));
   });
 
@@ -531,10 +651,25 @@ export function createApp() {
     return c.json({
       exportedAt: new Date().toISOString(),
       currency: 'GHS',
-      accounts: accounts.rows,
-      transactions: transactions.rows,
-      commitments: commitments.rows,
-      reconciliations: reconciliations.rows,
+      accounts: accounts.rows.map((r) => ({
+        ...r,
+        opening_pesewas: Number(r.opening_pesewas),
+        balance_pesewas: Number(r.balance_pesewas),
+      })),
+      transactions: transactions.rows.map((r) => ({
+        ...r,
+        amount_pesewas: Number(r.amount_pesewas),
+      })),
+      commitments: commitments.rows.map((r) => ({
+        ...r,
+        amount_pesewas: Number(r.amount_pesewas),
+      })),
+      reconciliations: reconciliations.rows.map((r) => ({
+        ...r,
+        observed_pesewas: Number(r.observed_pesewas),
+        recorded_pesewas: Number(r.recorded_pesewas),
+        difference_pesewas: Number(r.difference_pesewas),
+      })),
     });
   });
 

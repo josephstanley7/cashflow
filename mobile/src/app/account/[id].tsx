@@ -1,9 +1,9 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ModalHeader, PressScale, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { ModalHeader, PressScale, SecondaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
 import { api, type AccountItem } from '@/data/api';
 import { useSession } from '@/data/session';
 import { fonts, formatGHS } from '@/theme/tokens';
@@ -19,27 +19,56 @@ export default function AccountDetailScreen() {
     { id: string; kind: string; signedPesewas: number; financialDate: string; category: string | null; note: string | null }[]
   >([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!token || !id) return;
-    void api
-      .getAccountDetail(token, id)
-      .then((res) => {
+  const loadDetail = useCallback(
+    async (isRefresh = false) => {
+      if (!token || !id) return;
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setError(null);
+      try {
+        const res = await api.getAccountDetail(token, id);
         setAccount(res.account);
         setTrail(res.trail);
-      })
-      .finally(() => setLoading(false));
-  }, [token, id]);
+      } catch {
+        setError('Could not load account details. Check your connection and try again.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [token, id]
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadDetail(false);
+    }, [loadDetail])
+  );
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.canvas }}
       contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 12 }]}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={() => void loadDetail(true)} tintColor={colors.ink} />
+      }
     >
       <ModalHeader title={account?.name || 'Account'} subtitle={account?.accessNote || account?.kind || ''} />
 
       {loading ? (
         <ActivityIndicator size="large" color={colors.strong} style={{ marginTop: 32 }} />
+      ) : error && !account ? (
+        <SurfaceCard style={{ padding: 20, gap: 12 }}>
+          <Text style={{ fontFamily: fonts.bold, fontSize: 17, color: colors.ink }}>Unable to load account</Text>
+          <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: colors.inkMuted }}>{error}</Text>
+          <SecondaryButton label="Retry" icon="refresh" onPress={() => void loadDetail(false)} />
+        </SurfaceCard>
       ) : account ? (
         <>
           <SurfaceCard style={{ padding: 20, gap: 12 }}>

@@ -10,7 +10,12 @@ export default function EstimateBreakdownScreen() {
   const insets = useSafeAreaInsets();
   const { summary, colors } = useSession();
 
-  const billsAndDebt = (summary?.pendingCommitments ?? []).filter((c) => c.kind === 'bill' || c.kind === 'debt');
+  const currentMonthYm = new Date().toISOString().slice(0, 7);
+  const reservedCommitments = (summary?.pendingCommitments ?? []).filter(
+    (c) =>
+      (c.kind === 'subscription' || c.kind === 'bill' || c.kind === 'debt') &&
+      (c.dueDate || '').slice(0, 7) <= currentMonthYm
+  );
   const expected = (summary?.pendingCommitments ?? []).filter((c) => c.kind === 'expected_income');
 
   return (
@@ -29,7 +34,7 @@ export default function EstimateBreakdownScreen() {
             {formatGHS(summary?.confirmedPesewas ?? 0)}
           </Text>
         </View>
-        {billsAndDebt.map((b) => (
+        {reservedCommitments.map((b) => (
           <View key={b.id}>
             <View style={{ height: 1, backgroundColor: colors.divider }} />
             <View style={styles.row}>
