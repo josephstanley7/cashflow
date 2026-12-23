@@ -620,6 +620,47 @@ export function createApp() {
     return c.json(res, res.replayed ? 200 : 201);
   });
 
+  app.patch('/api/commitments/:id', async (c) => {
+    const id = assertUuid(c.req.param('id'), 'commitment_id');
+    const userId = c.get('userId');
+    const body = await readJsonObject<{
+      title?: unknown;
+      amountPesewas?: unknown;
+      dueDate?: unknown;
+      recurrence?: unknown;
+      counterparty?: unknown;
+      defaultAccountId?: unknown;
+    }>(c);
+    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
+    const amountPesewas = Number(body.amountPesewas);
+    const dueDate = typeof body.dueDate === 'string' ? body.dueDate.slice(0, 10) : '';
+    const recurrence = typeof body.recurrence === 'string' ? body.recurrence : 'once';
+    const counterparty = typeof body.counterparty === 'string' ? body.counterparty.trim().slice(0, 80) || null : null;
+    const defaultAccountId =
+      typeof body.defaultAccountId === 'string' && body.defaultAccountId.trim().length > 0
+        ? body.defaultAccountId.trim()
+        : null;
+
+    if (!title || !Number.isSafeInteger(amountPesewas) || amountPesewas <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+      return c.json({ error: 'invalid_commitment_update' }, 400);
+    }
+
+    const res = await pool.query(
+      `update public.commitments
+       set title = $1,
+           amount_pesewas = $2,
+           due_date = $3,
+           recurrence = $4,
+           counterparty = $5,
+           default_account_id = $6
+       where id = $7 and user_id = $8 and status = 'pending'
+       returning id`,
+      [title, amountPesewas, dueDate, recurrence, counterparty, defaultAccountId, id, userId]
+    );
+    if (!res.rowCount) return c.json({ error: 'commitment_not_found' }, 404);
+    return c.json({ updated: true, id });
+  });
+
   app.post('/api/commitments/:id/dismiss', async (c) => {
     const userId = c.get('userId');
     const id = assertUuid(c.req.param('id'), 'commitmentId');

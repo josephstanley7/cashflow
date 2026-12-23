@@ -301,6 +301,24 @@ export const api = {
       token
     ),
 
+  updateCommitment: (
+    token: string,
+    id: string,
+    body: {
+      title: string;
+      amountPesewas: number;
+      dueDate: string;
+      recurrence: string;
+      counterparty?: string | null;
+      defaultAccountId?: string | null;
+    }
+  ) =>
+    request<{ updated: boolean; id: string }>(
+      `/api/commitments/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+      token
+    ),
+
   dismissCommitment: (token: string, id: string) =>
     request<{ dismissed: boolean }>(`/api/commitments/${encodeURIComponent(id)}/dismiss`, { method: 'POST' }, token),
 

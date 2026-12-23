@@ -2,7 +2,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Redirect, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNav, TabFade, PressScale, ScreenHeader, SurfaceCard } from '@/components/ui/CraftedPrimitives';
@@ -189,6 +189,52 @@ export default function UpcomingScreen() {
     }
   }
 
+  function openEditCommitment(item: CommitmentItem) {
+    router.push({
+      pathname: '/plan',
+      params: {
+        editId: item.id,
+        kind: item.kind,
+        title: item.title,
+        amountPesewas: String(item.amountPesewas),
+        dueDate: (item.dueDate || '').slice(0, 10),
+        recurrence: item.recurrence,
+        counterparty: item.counterparty ?? '',
+        defaultAccountId: item.defaultAccountId ?? '',
+      },
+    } as never);
+  }
+
+  function confirmDeleteCommitment(item: CommitmentItem) {
+    if (!token || busyId || subBusyAction) return;
+    Alert.alert(
+      'Delete commitment?',
+      `Remove "${item.title}" from Upcoming?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setBusyId(item.id);
+              try {
+                await api.dismissCommitment(token, item.id);
+                if (user) await cancelCommitmentReminder(user.id, item.id).catch(() => {});
+                await reloadUpcoming();
+                showToast('Deleted commitment', 'info');
+              } catch {
+                showToast('Could not delete commitment', 'error');
+              } finally {
+                setBusyId(null);
+              }
+            })();
+          },
+        },
+      ]
+    );
+  }
+
   function renderCommitmentRow(item: CommitmentItem, idx: number, total: number) {
     const due = (item.dueDate || '').slice(0, 10);
     const isDue = due <= todayIso;
@@ -216,6 +262,14 @@ export default function UpcomingScreen() {
                     ? `Due ${due} · Needs check-in`
                     : `Renews ${due} · Monthly`}
               </Text>
+              <View style={styles.rowActions}>
+                <PressScale onPress={() => openEditCommitment(item)}>
+                  <Text style={[styles.rowActionText, { color: colors.inkMuted }]}>Edit</Text>
+                </PressScale>
+                <PressScale onPress={() => confirmDeleteCommitment(item)}>
+                  <Text style={[styles.rowActionText, { color: colors.expense }]}>Delete</Text>
+                </PressScale>
+              </View>
             </View>
             <View style={{ alignItems: 'flex-end', gap: 6 }}>
               <Text style={[styles.amount, { color: colors.info }]}>{formatGHS(item.amountPesewas)}</Text>
@@ -300,8 +354,16 @@ export default function UpcomingScreen() {
               {item.title}
             </Text>
             <Text style={[styles.rowSub, { color: isDue ? colors.expense : colors.inkMuted }]}>
-              Due {due} · {item.recurrence}
+              {isDebt ? 'Flexible repayment' : `Due ${due} · ${item.recurrence}`}
             </Text>
+            <View style={styles.rowActions}>
+              <PressScale onPress={() => openEditCommitment(item)}>
+                <Text style={[styles.rowActionText, { color: colors.inkMuted }]}>Edit</Text>
+              </PressScale>
+              <PressScale onPress={() => confirmDeleteCommitment(item)}>
+                <Text style={[styles.rowActionText, { color: colors.expense }]}>Delete</Text>
+              </PressScale>
+            </View>
           </View>
           <View style={{ alignItems: 'flex-end', gap: 6 }}>
             <Text style={[styles.amount, { color: accent }]}>{formatGHS(item.amountPesewas)}</Text>
@@ -581,6 +643,8 @@ const styles = StyleSheet.create({
   iconBox: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   rowTitle: { fontFamily: fonts.semiBold, fontSize: 15 },
   rowSub: { fontFamily: fonts.regular, fontSize: 12, marginTop: 2 },
+  rowActions: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 6 },
+  rowActionText: { fontFamily: fonts.semiBold, fontSize: 12 },
   amount: { fontFamily: fonts.bold, fontSize: 15, fontVariant: ['tabular-nums'] },
   confirmChip: { height: 26, paddingHorizontal: 10, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   divider: { height: 1 },
