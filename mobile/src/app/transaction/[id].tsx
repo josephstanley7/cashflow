@@ -2,9 +2,10 @@ import { MaterialIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CalendarDateField } from '@/components/ui/CalendarDateField';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ModalHeader, PressScale, PrimaryButton, SecondaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
 import { api, ApiError, type LedgerTransaction } from '@/data/api';
 import { getCategories } from '@/data/cache';
@@ -37,6 +38,7 @@ export default function TransactionDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<'delete' | 'reverse' | null>(null);
 
   const fetchTransaction = useCallback(
     (txId: string) => {
@@ -136,60 +138,48 @@ export default function TransactionDetailScreen() {
 
   function handleDelete() {
     if (saving || !token || !tx || isReadOnly) return;
-    Alert.alert('Delete transaction?', 'This removes the transaction and updates your account balance.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          if (saving) return;
-          setSaving(true);
-          try {
-            await api.deleteTransaction(token, tx.id);
-            await refresh();
-            router.back();
-          } catch (e) {
-            setError(e instanceof ApiError ? e.code.replace(/_/g, ' ') : 'Could not delete transaction');
-            setSaving(false);
-          }
-        },
-      },
-    ]);
+    setDialog('delete');
+  }
+
+  async function runDelete() {
+    if (saving || !token || !tx) return;
+    setSaving(true);
+    try {
+      await api.deleteTransaction(token, tx.id);
+      setDialog(null);
+      await refresh();
+      router.back();
+    } catch (e) {
+      setDialog(null);
+      setError(e instanceof ApiError ? e.code.replace(/_/g, ' ') : 'Could not delete transaction');
+      setSaving(false);
+    }
   }
 
   function handleReverse() {
     if (saving || !token || !tx || tx.kind === 'reversal') return;
+    setDialog('reverse');
+  }
+
+  async function runReverse() {
+    if (saving || !token || !tx) return;
     const isCommitment = tx.source === 'commitment';
-    Alert.alert(
-      isCommitment ? 'Reverse & reopen?' : 'Reverse transaction?',
-      isCommitment
-        ? 'This posts a reversal entry to restore your balance and reopens the scheduled item so you can confirm it on the right account. Your ledger history stays intact.'
-        : 'This posts an opposite reversal entry to restore your balance while preserving full ledger history.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: isCommitment ? 'Reverse & reopen' : 'Post reversal',
-          style: 'destructive',
-          onPress: async () => {
-            if (saving) return;
-            setSaving(true);
-            setError(null);
-            try {
-              await api.reverseTransaction(token, tx.id, {
-                requestId: newRequestId(),
-                reopenCommitment: isCommitment,
-              });
-              await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              await refresh();
-              router.back();
-            } catch (e) {
-              setError(e instanceof ApiError ? e.code.replace(/_/g, ' ') : 'Could not reverse transaction');
-              setSaving(false);
-            }
-          },
-        },
-      ]
-    );
+    setSaving(true);
+    setError(null);
+    try {
+      await api.reverseTransaction(token, tx.id, {
+        requestId: newRequestId(),
+        reopenCommitment: isCommitment,
+      });
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setDialog(null);
+      await refresh();
+      router.back();
+    } catch (e) {
+      setDialog(null);
+      setError(e instanceof ApiError ? e.code.replace(/_/g, ' ') : 'Could not reverse transaction');
+      setSaving(false);
+    }
   }
 
   return (
@@ -209,7 +199,7 @@ export default function TransactionDetailScreen() {
                 <MaterialIcons name="lock-outline" size={18} color={colors.info} />
                 <Text style={{ fontFamily: fonts.medium, fontSize: 13, color: colors.info, flex: 1 }}>
                   {tx.source === 'commitment'
-                    ? 'Transactions posted from scheduled commitments are read-only to preserve your ledger history.'
+                    ? 'This payment was posted from a scheduled item. If it was a mistake, reverse it below. The money goes back to the account and the item reopens.'
                     : `This ${tx.kind} entry is part of your auditable ledger trail and cannot be edited or deleted.`}
                 </Text>
               </View>
@@ -381,6 +371,27 @@ export default function TransactionDetailScreen() {
           </SurfaceCard>
         )}
       </ScrollView>
+      <ConfirmDialog
+        visible={dialog !== null}
+        busy={saving}
+        icon={dialog === 'reverse' ? 'undo' : 'delete-outline'}
+        title={
+          dialog === 'reverse'
+            ? tx?.source === 'commitment' ? 'Reverse this payment?' : 'Reverse transaction?'
+            : 'Delete transaction?'
+        }
+        message={
+          dialog === 'reverse'
+            ? tx?.source === 'commitment'
+              ? 'The money goes back to the account and the scheduled item reopens so you can confirm it again. Your history stays intact.'
+              : 'This posts an opposite entry that restores your balance. Your history stays intact.'
+            : 'This removes the transaction and updates your account balance right away.'
+        }
+        confirmLabel={dialog === 'reverse' ? (tx?.source === 'commitment' ? 'Reverse and reopen' : 'Post reversal') : 'Delete'}
+        destructive={dialog !== 'reverse'}
+        onConfirm={() => void (dialog === 'reverse' ? runReverse() : runDelete())}
+        onCancel={() => setDialog(null)}
+      />
     </KeyboardAvoidingView>
   );
 }

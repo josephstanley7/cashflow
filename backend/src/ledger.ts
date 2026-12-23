@@ -633,6 +633,13 @@ export async function deleteTransaction(userId: string, transactionId: string) {
     if (kind === 'adjustment' || kind === 'reversal' || source === 'commitment' || source === 'reconciliation') {
       throw new DomainError('cannot_delete_system_transaction', 400);
     }
+    const reversed = await client.query(
+      `select 1 from public.ledger_transactions where reversal_of = $1 and user_id = $2`,
+      [txId, userId]
+    );
+    if (reversed.rowCount) {
+      throw new DomainError('transaction_has_reversal', 409);
+    }
     await client.query(
       `delete from public.ledger_transactions where id = $1 and user_id = $2`,
       [txId, userId]
@@ -704,12 +711,29 @@ export async function reverseTransaction(
       }
 
       if (input.reopenCommitment !== false) {
-        await client.query(
+        const reopened = await client.query<{
+          id: string;
+          kind: string;
+          title: string;
+          due_date: string;
+          recurrence: string;
+        }>(
           `update public.commitments
            set status = 'pending', resolved_transaction_id = null
-           where resolved_transaction_id = $1 and user_id = $2`,
+           where resolved_transaction_id = $1 and user_id = $2
+           returning id, kind, title, due_date::text as due_date, recurrence`,
           [txId, userId]
         );
+        for (const row of reopened.rows) {
+          if (row.recurrence !== 'monthly') continue;
+          // Confirming a monthly item queued next month's copy. Drop it so reopening does not duplicate the item.
+          await client.query(
+            `delete from public.commitments
+             where user_id = $1 and kind = $2 and title = $3 and due_date = $4::date
+               and status = 'pending' and id <> $5`,
+            [userId, row.kind, row.title, addOneMonthIso(row.due_date), row.id]
+          );
+        }
       }
 
       return revId;

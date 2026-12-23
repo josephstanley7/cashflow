@@ -2,14 +2,15 @@ import { MaterialIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Redirect, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNav, TabFade, PressScale, PrimaryButton, ScreenHeader, SurfaceCard } from '@/components/ui/CraftedPrimitives';
 import { SwipeableRow, useToast } from '@/components/ui/MotionPrimitives';
-import { api, type LedgerTransaction } from '@/data/api';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { api, ApiError, type LedgerTransaction } from '@/data/api';
 import { useSession } from '@/data/session';
-import { fonts, formatGHS } from '@/theme/tokens';
+import { fonts, formatGHS, newRequestId } from '@/theme/tokens';
 
 type FilterKind = 'all' | 'expense' | 'income' | 'transfer';
 
@@ -27,6 +28,7 @@ export default function ActivityScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<{ tx: LedgerTransaction; mode: 'delete' | 'reverse' } | null>(null);
 
   const accounts = summary?.accounts ?? [];
 
@@ -62,31 +64,41 @@ export default function ActivityScreen() {
 
   function confirmDeleteTx(tx: LedgerTransaction) {
     if (busy || !token) return;
-    Alert.alert(
-      'Delete transaction?',
-      `Remove "${tx.note || tx.category || tx.kind}" (${formatGHS(tx.amountPesewas)}) from your ledger?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            if (busy) return;
-            setBusy(true);
-            try {
-              await api.deleteTransaction(token, tx.id);
-              setTransactions((prev) => prev.filter((item) => item.id !== tx.id));
-              await refresh();
-              showToast('Transaction deleted');
-            } catch {
-              showToast('Could not delete transaction', 'error');
-            } finally {
-              setBusy(false);
-            }
-          },
-        },
-      ]
-    );
+    if (tx.kind === 'reversal' || tx.kind === 'adjustment') {
+      showToast('Reversals and adjustments are part of your audit trail and stay in your history', 'info');
+      return;
+    }
+    setPendingAction({ tx, mode: tx.source === 'commitment' ? 'reverse' : 'delete' });
+  }
+
+  function actionErrorMessage(e: unknown, mode: 'delete' | 'reverse'): string {
+    if (e instanceof ApiError) {
+      if (e.code === 'transaction_already_reversed') return 'This payment was already reversed';
+      if (e.code === 'transaction_has_reversal') return 'This transaction was reversed, so it must stay in your history';
+    }
+    return mode === 'reverse' ? 'Could not reverse payment' : 'Could not delete transaction';
+  }
+
+  async function runPendingAction() {
+    const action = pendingAction;
+    if (!action || busy || !token) return;
+    setBusy(true);
+    try {
+      if (action.mode === 'reverse') {
+        await api.reverseTransaction(token, action.tx.id, { requestId: newRequestId(), reopenCommitment: true });
+      } else {
+        await api.deleteTransaction(token, action.tx.id);
+        setTransactions((prev) => prev.filter((item) => item.id !== action.tx.id));
+      }
+      setPendingAction(null);
+      await refresh();
+      showToast(action.mode === 'reverse' ? 'Payment reversed and reopened' : 'Transaction deleted');
+    } catch (e) {
+      setPendingAction(null);
+      showToast(actionErrorMessage(e, action.mode), 'error');
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (ready && !token) return <Redirect href="/onboarding" />;
@@ -258,7 +270,7 @@ export default function ActivityScreen() {
         ) : (
           <>
             <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: colors.inkSubtle, paddingHorizontal: 4 }}>
-              Swipe right to edit · Swipe left to delete
+              Swipe right to edit · Swipe left to delete or reverse
             </Text>
             <SurfaceCard>
               {filtered.map((tx, idx) => {
@@ -314,6 +326,23 @@ export default function ActivityScreen() {
       </ScrollView>
       </TabFade>
       <BottomNav active="activity" />
+      <ConfirmDialog
+        visible={pendingAction !== null}
+        busy={busy}
+        icon={pendingAction?.mode === 'reverse' ? 'undo' : 'delete-outline'}
+        title={pendingAction?.mode === 'reverse' ? 'Reverse this payment?' : 'Delete transaction?'}
+        message={
+          pendingAction
+            ? pendingAction.mode === 'reverse'
+              ? `"${pendingAction.tx.note || pendingAction.tx.category || pendingAction.tx.kind}" (${formatGHS(pendingAction.tx.amountPesewas)}) was posted from a scheduled item. Reversing gives the money back to the account and reopens the item so you can confirm it again. Your history stays intact.`
+              : `Remove "${pendingAction.tx.note || pendingAction.tx.category || pendingAction.tx.kind}" (${formatGHS(pendingAction.tx.amountPesewas)}) from your ledger? Your account balance updates right away.`
+            : ''
+        }
+        confirmLabel={pendingAction?.mode === 'reverse' ? 'Reverse and reopen' : 'Delete'}
+        destructive={pendingAction?.mode !== 'reverse'}
+        onConfirm={() => void runPendingAction()}
+        onCancel={() => setPendingAction(null)}
+      />
     </View>
   );
 }

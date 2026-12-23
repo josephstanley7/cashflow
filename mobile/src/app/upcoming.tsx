@@ -2,12 +2,13 @@ import { MaterialIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Redirect, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNav, TabFade, PressScale, ScreenHeader, SurfaceCard } from '@/components/ui/CraftedPrimitives';
 import { OdometerText, useToast } from '@/components/ui/MotionPrimitives';
 import { CommitmentConfirmModal } from '@/components/ui/CommitmentConfirmModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SubscriptionPromptModal } from '@/components/ui/SubscriptionPromptModal';
 import { api, type CommitmentItem } from '@/data/api';
 import { useSession } from '@/data/session';
@@ -32,6 +33,7 @@ export default function UpcomingScreen() {
   const [items, setItems] = useState<CommitmentItem[]>(summary?.pendingCommitments ?? []);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<CommitmentItem | null>(null);
   const [confirmItemTarget, setConfirmItemTarget] = useState<CommitmentItem | null>(null);
   const [activeSubPrompt, setActiveSubPrompt] = useState<CommitmentItem | null>(null);
   const [subBusyAction, setSubBusyAction] = useState<'paid' | 'later' | 'unpaid' | null>(null);
@@ -207,32 +209,25 @@ export default function UpcomingScreen() {
 
   function confirmDeleteCommitment(item: CommitmentItem) {
     if (!token || busyId || subBusyAction) return;
-    Alert.alert(
-      'Delete commitment?',
-      `Remove "${item.title}" from Upcoming?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              setBusyId(item.id);
-              try {
-                await api.dismissCommitment(token, item.id);
-                if (user) await cancelCommitmentReminder(user.id, item.id).catch(() => {});
-                await reloadUpcoming();
-                showToast('Deleted commitment', 'info');
-              } catch {
-                showToast('Could not delete commitment', 'error');
-              } finally {
-                setBusyId(null);
-              }
-            })();
-          },
-        },
-      ]
-    );
+    setPendingDelete(item);
+  }
+
+  async function runDeleteCommitment() {
+    const item = pendingDelete;
+    if (!item || !token || busyId) return;
+    setBusyId(item.id);
+    try {
+      await api.dismissCommitment(token, item.id);
+      if (user) await cancelCommitmentReminder(user.id, item.id).catch(() => {});
+      setPendingDelete(null);
+      await reloadUpcoming();
+      showToast('Deleted commitment', 'info');
+    } catch {
+      setPendingDelete(null);
+      showToast('Could not delete commitment', 'error');
+    } finally {
+      setBusyId(null);
+    }
   }
 
   function formatDueMonthLabel(isoDate: string): string {
@@ -643,6 +638,15 @@ export default function UpcomingScreen() {
       />
       </TabFade>
       <BottomNav active="upcoming" />
+      <ConfirmDialog
+        visible={pendingDelete !== null}
+        busy={busyId !== null}
+        title="Delete commitment?"
+        message={pendingDelete ? `Remove "${pendingDelete.title}" from Upcoming? Any reminder for it is cancelled.` : ''}
+        confirmLabel="Delete"
+        onConfirm={() => void runDeleteCommitment()}
+        onCancel={() => setPendingDelete(null)}
+      />
     </View>
   );
 }
