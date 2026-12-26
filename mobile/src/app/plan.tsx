@@ -53,6 +53,10 @@ export default function PlanCommitmentScreen() {
     recurrence?: string;
     counterparty?: string;
     defaultAccountId?: string;
+    interestPesewas?: string;
+    interestMode?: string;
+    termMonths?: string;
+    debtDirection?: string;
   }>();
   const editId = params.editId || null;
   const insets = useSafeAreaInsets();
@@ -68,7 +72,7 @@ export default function PlanCommitmentScreen() {
   const [subName, setSubName] = useState(() => (initialKind === 'subscription' && params.title ? params.title : ''));
   const [subAccountId, setSubAccountId] = useState<string | null>(() => params.defaultAccountId || summary?.accounts[0]?.id || null);
   const [debtDirection, setDebtDirection] = useState<'i_owe' | 'owed_to_me'>(() =>
-    params.title && params.title.toLowerCase().endsWith(' owes me') ? 'owed_to_me' : 'i_owe'
+    params.debtDirection === 'owed_to_me' ? 'owed_to_me' : 'i_owe'
   );
   const [expenseCategories, setExpenseCategories] = useState<string[]>([]);
   const [subscriptionCategories, setSubscriptionCategories] = useState<string[]>([]);
@@ -89,8 +93,9 @@ export default function PlanCommitmentScreen() {
     const p = Number(params.amountPesewas);
     return Number.isFinite(p) && p > 0 ? (p / 100).toFixed(2) : '';
   });
-  const [interestText, setInterestText] = useState('');
-  const [interestMode, setInterestMode] = useState<'once' | 'per_repayment'>('once');
+  const [interestText, setInterestText] = useState(() => (Number(params.interestPesewas || 0) / 100).toFixed(2));
+  const [interestMode, setInterestMode] = useState<'once' | 'per_repayment'>(params.interestMode === 'per_repayment' ? 'per_repayment' : 'once');
+  const [termMonths, setTermMonths] = useState(Number(params.termMonths) || 3);
   const [dueDate, setDueDate] = useState(() => (params.dueDate ? params.dueDate.slice(0, 10) : isoOffsetDays(7)));
   const [pastSubModalVisible, setPastSubModalVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -188,31 +193,26 @@ export default function PlanCommitmentScreen() {
 
     setLoading(true);
     try {
-      const saveDueDate = kind === 'debt' && !editId ? isoOffsetDays(365) : effectiveDueDate;
+      const saveDueDate = kind === 'debt' && !editId ? isoOffsetDays(0) : effectiveDueDate;
       if (editId) {
         await api.updateCommitment(token, editId, {
           title: effectiveTitle,
           amountPesewas: amt,
+          interestPesewas: safeInterest,
+          interestMode: kind === 'debt' ? interestMode : null,
+          termMonths,
           dueDate: saveDueDate,
           recurrence: kind === 'subscription' ? 'monthly' : kind === 'debt' ? 'flexible' : recurrence,
           counterparty: kind === 'debt' ? counterparty.trim() || null : null,
           defaultAccountId: kind === 'subscription' ? resolvedSubAccountId : null,
         });
       } else {
-        if (kind === 'debt' && debtDirection === 'owed_to_me' && resolvedSubAccountId) {
-          await api.postTransaction(token, {
-            requestId: newRequestId(),
-            kind: 'expense',
-            amountPesewas: amt,
-            accountId: resolvedSubAccountId,
-            category: 'Loan given',
-            note: counterparty.trim() ? `Loaned to ${counterparty.trim()}` : 'Loan given',
-            financialDate: new Date().toISOString().slice(0, 10),
-          });
-        }
         await api.createCommitment(token, {
           requestId: newRequestId(),
-          kind: kind === 'debt' && debtDirection === 'owed_to_me' ? 'expected_income' : kind,
+          kind,
+          debtDirection: kind === 'debt' ? debtDirection : undefined,
+          loanAccountId: kind === 'debt' && debtDirection === 'owed_to_me' ? resolvedSubAccountId : null,
+          termMonths,
           title: effectiveTitle,
           counterparty: kind === 'debt' ? counterparty.trim() || null : null,
           amountPesewas: amt,
@@ -224,7 +224,7 @@ export default function PlanCommitmentScreen() {
         });
       }
       if (kind === 'subscription') {
-        await ensureSubscriptionCategory(effectiveTitle, user?.id);
+        await ensureSubscriptionCategory(effectiveTitle, user?.id).catch(() => {});
       }
       if (user) {
         await ensureRemindersEnabled(user.id).catch(() => {});
@@ -384,6 +384,7 @@ export default function PlanCommitmentScreen() {
                 return (
                   <PressScale
                     key={dir}
+                    disabled={Boolean(editId)}
                     onPress={() => setDebtDirection(dir)}
                     style={[
                       styles.dirBtn,
@@ -641,6 +642,18 @@ export default function PlanCommitmentScreen() {
                   })}
                 </View>
               </View>
+              {recurrence === 'termly' && (
+                <View style={styles.groupRow}>
+                  <Text style={[styles.label, { color: colors.inkSubtle }]}>Repeat every {termMonths} months</Text>
+                  <View style={styles.dirRow}>
+                    {[2, 3, 4, 6].map((months) => (
+                      <PressScale key={months} onPress={() => setTermMonths(months)} style={[styles.modeBtn, { backgroundColor: termMonths === months ? colors.strong : colors.soft }]}>
+                        <Text style={{ color: termMonths === months ? '#FFFFFF' : colors.ink }}>{months}</Text>
+                      </PressScale>
+                    ))}
+                  </View>
+                </View>
+              )}
             </>
           )}
 

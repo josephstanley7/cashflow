@@ -7,6 +7,8 @@ import { api, ApiError, type SummaryResponse, type UserProfile } from './api';
 import { clearAppLock, getAppLockRecord } from './app-lock';
 import { clearCache, loadCachedSummary, saveCachedSummary, syncCategoriesWithServer } from './cache';
 import { clearReminders, getReminderPreference, syncReminders } from './reminders';
+import { monthEnd, reservedAmount, reservedItems } from './estimate';
+import { defaultEstimate, loadEstimatePreference, saveEstimatePreference, type EstimatePreference } from './estimate-preference';
 
 const TOKEN_KEY = 'cashflow_session_token';
 const USER_KEY = 'cashflow_session_user';
@@ -35,6 +37,8 @@ interface SessionContextValue {
   token: string | null;
   user: UserProfile | null;
   summary: SummaryResponse | null;
+  estimatePreference: EstimatePreference;
+  setEstimatePreference: (value: EstimatePreference) => Promise<void>;
   isOffline: boolean;
   lastSyncedAt: string | null;
   themeMode: ThemeMode;
@@ -63,6 +67,23 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
+  const [estimateState, setEstimateState] = useState<{ userId: string; value: EstimatePreference } | null>(null);
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    const userId = user.id;
+    void loadEstimatePreference(userId).then((value) => { if (active) setEstimateState({ userId, value }); }).catch(() => {});
+    return () => { active = false; };
+  }, [user?.id]);
+  const estimatePreference = estimateState && user && estimateState.userId === user.id ? estimateState.value : defaultEstimate;
+  const setEstimatePreference = async (value: EstimatePreference) => {
+    if (!user?.id) return;
+    await saveEstimatePreference(user.id, value);
+    setEstimateState({ userId: user.id, value });
+  };
+  const through = estimatePreference.through && estimatePreference.through >= new Date().toISOString().slice(0, 10) ? estimatePreference.through : monthEnd();
+  const reserved = summary ? reservedItems(summary.pendingCommitments, through).reduce((sum, item) => sum + reservedAmount(item), 0) + estimatePreference.reservePesewas : 0;
+  const displaySummary = summary ? { ...summary, reservedPesewas: reserved, availablePesewas: summary.confirmedPesewas - reserved } : null;
   const [isOffline, setIsOffline] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const systemScheme = useColorScheme();
@@ -321,7 +342,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         ready,
         token,
         user,
-        summary,
+        summary: displaySummary,
+        estimatePreference,
+        setEstimatePreference,
         isOffline,
         lastSyncedAt,
         themeMode,

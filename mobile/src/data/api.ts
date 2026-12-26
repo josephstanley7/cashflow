@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import type { StatementRow } from './statement-csv';
+import { prepareFinancialRequest } from './financial-retry';
 
 function resolveApiBaseUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -51,6 +52,8 @@ export interface CommitmentItem {
   amountPesewas: number;
   interestPesewas: number;
   interestMode: 'once' | 'per_repayment' | null;
+  debtDirection?: 'i_owe' | 'owed_to_me';
+  termMonths?: number;
   dueDate: string;
   recurrence: 'once' | 'monthly' | 'termly' | 'flexible';
   defaultAccountId: string | null;
@@ -72,6 +75,9 @@ export interface LedgerTransaction {
   category: string | null;
   note: string | null;
   source: string;
+  reversedKind?: 'income' | 'expense' | 'transfer' | 'adjustment' | null;
+  reversedCategory?: string | null;
+  reversed?: boolean;
   effects: TransactionEffect[];
 }
 
@@ -92,6 +98,14 @@ async function request<T>(
   token?: string | null,
   timeoutMs = 15000
 ): Promise<T> {
+  let prepared: Awaited<ReturnType<typeof prepareFinancialRequest>> | undefined;
+  if (token && typeof init.body === 'string') {
+    const body = JSON.parse(init.body) as Record<string, unknown>;
+    if (typeof body.requestId === 'string') {
+      prepared = await prepareFinancialRequest(path, body, token);
+      init = { ...init, body: prepared.body };
+    }
+  }
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
   if (token) headers.set('authorization', `Bearer ${token}`);
@@ -108,6 +122,9 @@ async function request<T>(
       } catch {
         throw new ApiError('request_failed', res.status);
       }
+    }
+    if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429)) {
+      await prepared?.finish().catch(() => {});
     }
     if (!res.ok) {
       const errorCode =
@@ -194,12 +211,17 @@ export const api = {
       token
     ),
 
-  getTransactions: (token: string, kind?: string) =>
-    request<{ transactions: LedgerTransaction[] }>(
-      `/api/transactions${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`,
-      {},
-      token
-    ),
+  getTransactions: async (token: string, kind?: string) => {
+    const transactions: LedgerTransaction[] = [];
+    let offset: number | null = 0;
+    while (offset !== null) {
+      const query = `?offset=${offset}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}`;
+      const page: { transactions: LedgerTransaction[]; nextOffset?: number | null } = await request(`/api/transactions${query}`, {}, token);
+      transactions.push(...page.transactions);
+      offset = page.nextOffset ?? null;
+    }
+    return { transactions };
+  },
 
   postTransaction: (
     token: string,
@@ -227,6 +249,7 @@ export const api = {
     token: string,
     id: string,
     body: {
+      requestId: string;
       amountPesewas: number;
       accountId: string;
       destinationId?: string | null;
@@ -263,6 +286,9 @@ export const api = {
       amountPesewas: number;
       interestPesewas?: number;
       interestMode?: 'once' | 'per_repayment' | null;
+      debtDirection?: 'i_owe' | 'owed_to_me';
+      loanAccountId?: string | null;
+      termMonths?: number;
       dueDate: string;
       recurrence?: 'once' | 'monthly' | 'termly' | 'flexible';
       defaultAccountId?: string | null;
@@ -309,6 +335,9 @@ export const api = {
       recurrence: string;
       counterparty?: string | null;
       defaultAccountId?: string | null;
+      interestPesewas?: number;
+      interestMode?: 'once' | 'per_repayment' | null;
+      termMonths?: number;
     }
   ) =>
     request<{ updated: boolean; id: string }>(

@@ -19,7 +19,7 @@ import { fonts, formatGHS, newRequestId } from '@/theme/tokens';
 export default function TodayScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { ready, token, user, summary, isOffline, lastSyncedAt, colors, refresh } = useSession();
+  const { ready, token, user, summary, estimatePreference, isOffline, lastSyncedAt, colors, refresh } = useSession();
   const reduced = useReducedMotion();
   const { showToast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
@@ -68,7 +68,7 @@ export default function TodayScreen() {
   const pending = summary?.pendingCommitments ?? [];
   const recent = summary?.recentTransactions ?? [];
   const todayIso = new Date().toISOString().slice(0, 10);
-  const duePending = pending.filter((item) => (item.dueDate || '').slice(0, 10) <= todayIso);
+  const duePending = pending.filter((item) => (item.kind === 'debt' && item.recurrence === 'flexible') || (item.dueDate || '').slice(0, 10) <= todayIso);
   const dueSubscription =
     duePending.find(
       (item) =>
@@ -243,7 +243,7 @@ export default function TodayScreen() {
                   onPress={() => router.push('/estimate')}
                   style={[styles.periodPill, { backgroundColor: 'rgba(255,255,255,0.12)' }]}
                 >
-                  <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: '#F5F2E8' }}>This month</Text>
+                  <Text style={{ fontFamily: fonts.medium, fontSize: 12, color: '#F5F2E8' }}>{estimatePreference.through && estimatePreference.through >= todayIso ? `Through ${estimatePreference.through}` : 'This month'}</Text>
                   <MaterialIcons name="keyboard-arrow-down" size={16} color="#F5F2E8" />
                 </PressScale>
               </View>
@@ -257,7 +257,7 @@ export default function TodayScreen() {
                   <OdometerText value={formatGHS(summary?.confirmedPesewas ?? 0)} style={{ ...styles.heroSubVal, color: '#FFFFFF' }} />
                 </View>
                 <View>
-                  <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: '#B8C9BA' }}>Reserved bills</Text>
+                  <Text style={{ fontFamily: fonts.regular, fontSize: 12, color: '#B8C9BA' }}>Reserved obligations</Text>
                   <OdometerText value={formatGHS(summary?.reservedPesewas ?? 0)} style={{ ...styles.heroSubVal, color: '#E3B963' }} />
                 </View>
                 <PressScale

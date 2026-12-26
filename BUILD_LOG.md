@@ -1,5 +1,16 @@
 # Build log
 
+## 2026-12-24 — Financial planning and history fixes
+
+- Added partial debt payments, atomic loan creation, configurable estimates, recurring series, correction history, retry identities and paginated reporting.
+- Added migration `0006_planning_and_history.sql` and financial planning tests. See `docs/product/FINANCIAL_FIXES.md` for assumptions and rollout.
+- Backend typecheck, three local planning tests, mobile typecheck, lint and Android JavaScript export passed. Database integration and physical Android tests remain outstanding. No migration or deployment was run.
+
+## 2026-12-24 — Real-world feature review
+
+- Documented current feature behavior, practical limitations, and a two-person Android test plan in `docs/product/REAL_WORLD_FEATURE_REVIEW.md`.
+- Mobile typecheck and lint passed. No runtime financial or physical-device tests were performed. No application behavior was changed.
+
 ## 2026-12-23 — Intuitive SVG charts, EAS Update OTA & Google Sign-In APK env fix
 
 - **Insights & Accounts SVG charts (`mobile/src/components/ui/InsightsCharts.tsx`, `mobile/src/app/insights.tsx`, `mobile/src/app/accounts.tsx`)**: Added theme-adaptive `PaceArcChart` and `MonthClockChart` on Insights Overview, `OrbitRingsChart` on Insights Budgets, `GoalProgressRing` on Insights Goals, and `BalanceSplitRing` on Accounts, replacing the basic horizontal spending bars.

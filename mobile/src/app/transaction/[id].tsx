@@ -79,7 +79,7 @@ export default function TransactionDetailScreen() {
   }, [id, fetchTransaction]);
 
   const isReadOnly = Boolean(
-    tx && (tx.kind === 'adjustment' || tx.kind === 'reversal' || tx.source === 'commitment')
+    tx && (tx.reversed || tx.kind === 'adjustment' || tx.kind === 'reversal' || tx.source === 'commitment')
   );
 
   async function handleSave() {
@@ -118,6 +118,7 @@ export default function TransactionDetailScreen() {
     setSaving(true);
     try {
       await api.updateTransaction(token, tx.id, {
+        requestId: newRequestId(),
         amountPesewas: pesewas,
         accountId,
         destinationId: tx.kind === 'transfer' ? destinationId : null,
@@ -337,7 +338,7 @@ export default function TransactionDetailScreen() {
             {!isReadOnly ? (
               <View style={{ width: '100%', gap: 10, marginTop: 8 }}>
                 <PrimaryButton label="Save changes" icon="check" loading={saving} onPress={handleSave} />
-                <SecondaryButton label="Delete transaction" icon="delete-outline" disabled={saving} onPress={handleDelete} />
+                <SecondaryButton label="Remove from balance" icon="delete-outline" disabled={saving} onPress={handleDelete} />
               </View>
             ) : tx.kind !== 'reversal' ? (
               <View style={{ width: '100%', gap: 10, marginTop: 8 }}>
@@ -378,16 +379,16 @@ export default function TransactionDetailScreen() {
         title={
           dialog === 'reverse'
             ? tx?.source === 'commitment' ? 'Reverse this payment?' : 'Reverse transaction?'
-            : 'Delete transaction?'
+            : 'Remove from balance?'
         }
         message={
           dialog === 'reverse'
             ? tx?.source === 'commitment'
               ? 'The money goes back to the account and the scheduled item reopens so you can confirm it again. Your history stays intact.'
               : 'This posts an opposite entry that restores your balance. Your history stays intact.'
-            : 'This removes the transaction and updates your account balance right away.'
+            : 'This posts a reversal and keeps the original transaction in your history.'
         }
-        confirmLabel={dialog === 'reverse' ? (tx?.source === 'commitment' ? 'Reverse and reopen' : 'Post reversal') : 'Delete'}
+        confirmLabel={dialog === 'reverse' ? (tx?.source === 'commitment' ? 'Reverse and reopen' : 'Post reversal') : 'Reverse'}
         destructive={dialog !== 'reverse'}
         onConfirm={() => void (dialog === 'reverse' ? runReverse() : runDelete())}
         onCancel={() => setDialog(null)}

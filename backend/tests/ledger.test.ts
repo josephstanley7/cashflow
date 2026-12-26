@@ -218,13 +218,13 @@ describe('Cashflow Neon Ledger API', () => {
       `/api/transactions/${exp.data.id}`,
       {
         method: 'PATCH',
-        body: JSON.stringify({ amountPesewas: 5000, accountId: acc2.data.id, category: 'Food' }),
+        body: JSON.stringify({ requestId: crypto.randomUUID(), amountPesewas: 5000, accountId: acc2.data.id, category: 'Food' }),
       },
       tokenA
     );
     assert.equal(edited.status, 200);
 
-    const del = await req(`/api/transactions/${exp.data.id}`, { method: 'DELETE' }, tokenA);
+    const del = await req(`/api/transactions/${edited.data.id}`, { method: 'DELETE' }, tokenA);
     assert.equal(del.status, 200);
 
     const finalSummary = await req('/api/summary', {}, tokenA);
@@ -267,13 +267,11 @@ describe('Cashflow Neon Ledger API', () => {
       tokenA
     );
     assert.equal(unpaid.status, 201);
-    const nextSubId = unpaid.data.id;
-    assert.notEqual(nextSubId, sub.data.id);
-
     const afterUnpaid = await req('/api/summary', {}, tokenA);
     assert.equal(afterUnpaid.data.confirmedPesewas, 415000); // 0 deducted when unpaid
-    const nextPending = afterUnpaid.data.pendingCommitments.find((c: { id: string }) => c.id === nextSubId);
+    const nextPending = afterUnpaid.data.pendingCommitments.find((c: { kind: string; dueDate: string }) => c.kind === 'subscription' && c.dueDate === '2027-01-20');
     assert.ok(nextPending);
+    const nextSubId = nextPending.id;
     assert.equal(nextPending.dueDate, '2027-01-20');
 
     const paid = await req(
@@ -290,4 +288,48 @@ describe('Cashflow Neon Ledger API', () => {
     );
     assert.ok(febSub);
   });
+  it('tracks partial debt payments, reversals and a loan created atomically', async () => {
+    const user = await req('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email: `planning-${crypto.randomUUID()}@example.com`, displayName: 'Planning test', password: 'test-password-123' }),
+    });
+    assert.equal(user.status, 201);
+    createdUserIds.push(user.data.user.id);
+    const token = user.data.token as string;
+    const account = await req('/api/accounts', {
+      method: 'POST', body: JSON.stringify({ requestId: crypto.randomUUID(), name: 'Cash', kind: 'cash', openingPesewas: 100000 }),
+    }, token);
+    assert.equal(account.status, 201);
+    const dueDate = new Date().toISOString().slice(0, 10);
+    const debt = await req('/api/commitments', {
+      method: 'POST', body: JSON.stringify({ requestId: crypto.randomUUID(), kind: 'debt', title: 'Owe test',
+        amountPesewas: 10000, interestPesewas: 1000, interestMode: 'once', dueDate, recurrence: 'flexible' }),
+    }, token);
+    assert.equal(debt.status, 201);
+    const paid = await req(`/api/commitments/${debt.data.id}/confirm`, {
+      method: 'POST', body: JSON.stringify({ requestId: crypto.randomUUID(), accountId: account.data.id, actualPesewas: 4000 }),
+    }, token);
+    assert.equal(paid.status, 201);
+    const summary = await req('/api/summary', {}, token);
+    assert.equal(summary.data.confirmedPesewas, 96000);
+    assert.equal(summary.data.reservedPesewas, 7000);
+    const reversed = await req(`/api/transactions/${paid.data.id}/reverse`, {
+      method: 'POST', body: JSON.stringify({ requestId: crypto.randomUUID() }),
+    }, token);
+    assert.equal(reversed.status, 201);
+    const restored = await req('/api/summary', {}, token);
+    assert.equal(restored.data.confirmedPesewas, 100000);
+    assert.equal(restored.data.reservedPesewas, 11000);
+    const loanBody = { requestId: crypto.randomUUID(), kind: 'debt', title: 'Test borrower',
+      debtDirection: 'owed_to_me', loanAccountId: account.data.id, amountPesewas: 5000,
+      dueDate, recurrence: 'flexible' };
+    const loan = await req('/api/commitments', { method: 'POST', body: JSON.stringify(loanBody) }, token);
+    assert.equal(loan.status, 201);
+    const replay = await req('/api/commitments', { method: 'POST', body: JSON.stringify(loanBody) }, token);
+    assert.equal(replay.data.id, loan.data.id);
+    const afterLoan = await req('/api/summary', {}, token);
+    assert.equal(afterLoan.data.confirmedPesewas, 95000);
+    assert.equal(afterLoan.data.reservedPesewas, 11000);
+  });
+
 });

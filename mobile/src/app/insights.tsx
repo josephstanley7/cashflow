@@ -126,15 +126,17 @@ export default function InsightsScreen() {
     for (const tx of transactions) {
       const dateStr = tx.financialDate || '';
       if (dateStr.slice(0, 7) !== monthKey) continue;
-      if (tx.kind === 'income') {
-        incomePesewas += tx.amountPesewas;
-      } else if (tx.kind === 'expense') {
-        spentPesewas += tx.amountPesewas;
-        const cat = (tx.category || 'Uncategorized').trim() || 'Uncategorized';
-        byCategory.set(cat, (byCategory.get(cat) ?? 0) + tx.amountPesewas);
+      const kind = tx.kind === 'reversal' ? tx.reversedKind : tx.kind;
+      const sign = tx.kind === 'reversal' ? -1 : 1;
+      if (kind === 'income') {
+        incomePesewas += sign * tx.amountPesewas;
+      } else if (kind === 'expense') {
+        spentPesewas += sign * tx.amountPesewas;
+        const cat = ((tx.kind === 'reversal' ? tx.reversedCategory : tx.category) || 'Uncategorized').trim() || 'Uncategorized';
+        byCategory.set(cat, (byCategory.get(cat) ?? 0) + sign * tx.amountPesewas);
         const dayNum = Number.parseInt(dateStr.slice(8, 10), 10);
         if (Number.isFinite(dayNum) && dayNum >= 1 && dayNum <= daysInMonth) {
-          dailyTotalsPesewas[dayNum - 1] += tx.amountPesewas;
+          dailyTotalsPesewas[dayNum - 1] += sign * tx.amountPesewas;
         }
       }
     }

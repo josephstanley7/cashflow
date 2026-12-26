@@ -1,73 +1,70 @@
-import { MaterialIcons } from '@expo/vector-icons';
-import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ModalHeader, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { CalendarDateField } from '@/components/ui/CalendarDateField';
+import { ModalHeader, PressScale, PrimaryButton, SurfaceCard } from '@/components/ui/CraftedPrimitives';
+import { monthEnd, reservedAmount, reservedItems } from '@/data/estimate';
 import { useSession } from '@/data/session';
 import { fonts, formatGHS } from '@/theme/tokens';
 
 export default function EstimateBreakdownScreen() {
   const insets = useSafeAreaInsets();
-  const { summary, colors } = useSession();
-
-  const currentMonthYm = new Date().toISOString().slice(0, 7);
-  const reservedCommitments = (summary?.pendingCommitments ?? []).filter(
-    (c) =>
-      (c.kind === 'subscription' || c.kind === 'bill' || c.kind === 'debt') &&
-      (c.dueDate || '').slice(0, 7) <= currentMonthYm
+  const { summary, colors, estimatePreference, setEstimatePreference } = useSession();
+  const today = new Date().toISOString().slice(0, 10);
+  const [through, setThrough] = useState(() => estimatePreference.through && estimatePreference.through >= today ? estimatePreference.through : monthEnd());
+  const [reserve, setReserve] = useState(() => estimatePreference.reservePesewas ? (estimatePreference.reservePesewas / 100).toFixed(2) : '');
+  const [saveMessage, setSaveMessage] = useState('');
+  const [defaultPeriod, setDefaultPeriod] = useState(!estimatePreference.through);
+  const validReserve = /^\d*(\.\d{0,2})?$/.test(reserve) && Number.isSafeInteger(Math.round(Number(reserve) * 100));
+  const reserveAmount = validReserve ? Math.round(Number(reserve) * 100) : 0;
+  const items = reservedItems(summary?.pendingCommitments ?? [], through);
+  const confirmed = summary?.confirmedPesewas ?? 0;
+  const available = confirmed - items.reduce((sum, item) => sum + reservedAmount(item), 0) - reserveAmount;
+  const row = (label: string, amount: number) => (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, padding: 12 }}>
+      <Text style={{ fontFamily: fonts.medium, color: colors.inkMuted, flex: 1 }}>{label}</Text>
+      <Text style={{ fontFamily: fonts.bold, color: colors.ink, fontVariant: ['tabular-nums'] }}>{formatGHS(amount)}</Text>
+    </View>
   );
-  const expected = (summary?.pendingCommitments ?? []).filter((c) => c.kind === 'expected_income');
-
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.canvas }}
-      contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 12 }]}
-    >
-      <ModalHeader title="Available to spend" subtitle="How it is calculated" />
-
-      <SurfaceCard>
-        <View style={styles.row}>
-          <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: colors.inkMuted }}>
-            Confirmed across {summary?.accounts.length ?? 0} accounts
-          </Text>
-          <Text style={{ fontFamily: fonts.bold, fontSize: 14, color: colors.ink, fontVariant: ['tabular-nums'] }}>
-            {formatGHS(summary?.confirmedPesewas ?? 0)}
-          </Text>
+    <ScrollView style={{ flex: 1, backgroundColor: colors.canvas }}
+      contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + 12, paddingBottom: 32, gap: 16 }}>
+      <ModalHeader title="Available to spend" subtitle="Explore your estimate" />
+      <SurfaceCard style={{ padding: 16, gap: 12 }}>
+        <Text style={{ color: colors.ink, fontFamily: fonts.bold }}>Reserve through</Text>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {[['Today', today], ['Month end', monthEnd()]].map(([label, date]) => (
+            <PressScale key={label} onPress={() => { setThrough(date); setDefaultPeriod(label === 'Month end'); setSaveMessage(''); }}
+              style={{ padding: 10, borderRadius: 10, backgroundColor: through === date ? colors.incomeSoft : colors.soft }}>
+              <Text style={{ color: colors.ink }}>{label}</Text>
+            </PressScale>
+          ))}
         </View>
-        {reservedCommitments.map((b) => (
-          <View key={b.id}>
-            <View style={{ height: 1, backgroundColor: colors.divider }} />
-            <View style={styles.row}>
-              <Text style={{ fontFamily: fonts.regular, fontSize: 14, color: colors.inkMuted }}>{b.title} (reserved)</Text>
-              <Text style={{ fontFamily: fonts.semiBold, fontSize: 14, color: colors.goldText, fontVariant: ['tabular-nums'] }}>
-                {formatGHS(-b.amountPesewas)}
-              </Text>
-            </View>
-          </View>
-        ))}
-        <View style={{ height: 1, backgroundColor: colors.divider }} />
-        <View style={styles.row}>
-          <Text style={{ fontFamily: fonts.bold, fontSize: 15, color: colors.ink }}>Estimated available</Text>
-          <Text style={{ fontFamily: fonts.bold, fontSize: 16, color: colors.income, fontVariant: ['tabular-nums'] }}>
-            {formatGHS(summary?.availablePesewas ?? 0)}
-          </Text>
-        </View>
+        <CalendarDateField label="End date" value={through} onChange={(date) => {
+          const limit = new Date(); limit.setUTCFullYear(limit.getUTCFullYear() + 1);
+          const max = limit.toISOString().slice(0, 10);
+          setThrough(date < today ? today : date > max ? max : date); setDefaultPeriod(false); setSaveMessage('');
+        }} />
+        <Text style={{ color: colors.inkMuted }}>Extra reserve (GH₵)</Text>
+        <TextInput value={reserve} onChangeText={(value) => { setReserve(value); setSaveMessage(''); }} keyboardType="decimal-pad" placeholder="0.00"
+          placeholderTextColor={colors.inkMuted} style={{ color: colors.ink, backgroundColor: colors.soft, padding: 12, borderRadius: 10 }} />
+        {!validReserve && <Text style={{ color: colors.expense }}>Enter a non-negative amount with up to two decimals.</Text>}
       </SurfaceCard>
-
-      {expected.length > 0 ? (
-        <View style={[styles.note, { backgroundColor: colors.soft }]}>
-          <MaterialIcons name="schedule" size={18} color={colors.inkMuted} />
-          <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: colors.inkMuted, flex: 1 }}>
-            Expected income ({formatGHS(expected.reduce((a, b) => a + b.amountPesewas, 0))}) is excluded until you confirm receipt.
-          </Text>
-        </View>
-      ) : null}
+      <SurfaceCard>
+        {row('Confirmed across all accounts', confirmed)}
+        {items.map((item) => <View key={item.id}>{row(item.title + ' (reserved)', -reservedAmount(item))}</View>)}
+        {row('Extra reserve', -reserveAmount)}
+        {row('Estimated available', available)}
+      </SurfaceCard>
+      <Text style={{ color: colors.inkMuted }}>
+        This preview includes overdue bills and all flexible debts with fixed interest. All accounts, including Susu, are counted. Check whether funds are accessible before spending. Expected income is excluded until received.
+      </Text>
+      <PrimaryButton label="Save estimate settings" disabled={!validReserve} onPress={() => {
+        void setEstimatePreference({ through: defaultPeriod ? null : through, reservePesewas: reserveAmount })
+          .then(() => setSaveMessage('Saved on this device.')).catch(() => setSaveMessage('Could not save settings.'));
+      }} />
+      {!!saveMessage && <Text style={{ color: colors.inkMuted }}>{saveMessage}</Text>}
+      <Text style={{ color: colors.inkMuted }}>Saved settings also apply to Today on this device. A selected date resets to month end after it passes.</Text>
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 20, paddingBottom: 32, gap: 16 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, gap: 12 },
-  note: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 14 },
-});

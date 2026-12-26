@@ -11,6 +11,7 @@ import { CommitmentConfirmModal } from '@/components/ui/CommitmentConfirmModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SubscriptionPromptModal } from '@/components/ui/SubscriptionPromptModal';
 import { api, type CommitmentItem } from '@/data/api';
+import { monthEnd, reservedAmount, reservedItems } from '@/data/estimate';
 import { useSession } from '@/data/session';
 import { cancelCommitmentReminder } from '@/data/reminders';
 import { fonts, formatGHS, newRequestId } from '@/theme/tokens';
@@ -49,16 +50,14 @@ export default function UpcomingScreen() {
   if (ready && !token) return <Redirect href="/onboarding" />;
 
   const isOwedToMeDebt = (i: CommitmentItem) =>
-    i.kind === 'expected_income' && (Boolean(i.counterparty) || i.title.toLowerCase().endsWith(' owes me'));
+    (i.kind === 'debt' && i.debtDirection === 'owed_to_me') ||
+    (i.kind === 'expected_income' && (Boolean(i.counterparty) || i.title.toLowerCase().endsWith(' owes me')));
 
   const subscriptions = items.filter((i) => i.kind === 'subscription');
   const billsAndDebt = items.filter((i) => i.kind === 'bill' || i.kind === 'debt' || isOwedToMeDebt(i));
   const expectedIncome = items.filter((i) => i.kind === 'expected_income' && !isOwedToMeDebt(i));
 
-  const currentMonthYm = new Date().toISOString().slice(0, 7);
-  const reservedTotal = [...subscriptions, ...items.filter((i) => i.kind === 'bill' || i.kind === 'debt')]
-    .filter((i) => (i.dueDate || '').slice(0, 7) <= currentMonthYm)
-    .reduce((acc, i) => acc + i.amountPesewas, 0);
+  const reservedTotal = reservedItems(items, monthEnd()).reduce((acc, item) => acc + reservedAmount(item), 0);
   const expectedTotal = expectedIncome.reduce((acc, i) => acc + i.amountPesewas, 0);
 
   const accounts = summary?.accounts ?? [];
@@ -201,6 +200,10 @@ export default function UpcomingScreen() {
         amountPesewas: String(item.amountPesewas),
         dueDate: (item.dueDate || '').slice(0, 10),
         recurrence: item.recurrence,
+        interestPesewas: String(item.interestPesewas),
+        interestMode: item.interestMode ?? '',
+        termMonths: String(item.termMonths ?? 3),
+        debtDirection: item.debtDirection ?? 'i_owe',
         counterparty: item.counterparty ?? '',
         defaultAccountId: item.defaultAccountId ?? '',
       },
@@ -368,7 +371,7 @@ export default function UpcomingScreen() {
             </Text>
           </View>
           <View style={{ alignItems: 'flex-end', gap: 6 }}>
-            <Text style={[styles.amount, { color: accent }]}>{formatGHS(item.amountPesewas)}</Text>
+            <Text style={[styles.amount, { color: accent }]}>{formatGHS(reservedAmount(item))}</Text>
             {isDue || isDebt ? (
               <PressScale
                 disabled={Boolean(busyId || subBusyAction) || !defaultAccountId}
@@ -377,7 +380,7 @@ export default function UpcomingScreen() {
                 style={[styles.confirmChip, { backgroundColor: bg }]}
               >
                 <Text style={{ fontFamily: fonts.bold, fontSize: 11, color: accent }}>
-                  {busyId === item.id ? 'Posting...' : 'Mark paid'}
+                  {busyId === item.id ? 'Posting...' : item.debtDirection === 'owed_to_me' ? 'Record repayment' : 'Mark paid'}
                 </Text>
               </PressScale>
             ) : (

@@ -14,12 +14,14 @@ import {
   createCommitment,
   deleteTransaction,
   markCommitmentUnpaid,
+  materializeOccurrences,
   snoozeCommitment,
   DomainError,
   postTransaction,
   reconcileAccount,
   reverseTransaction,
   updateTransaction,
+  updateCommitment,
 } from './ledger.js';
 
 const googleOAuthClient = new OAuth2Client();
@@ -331,6 +333,7 @@ export function createApp() {
 
   app.get('/api/summary', async (c) => {
     const userId = c.get('userId');
+    await materializeOccurrences(userId);
     const [accountsRes, commitmentsRes, txRes] = await Promise.all([
       pool.query(
         `select b.id, b.name, b.kind, b.balance_pesewas::bigint as balance_pesewas, b.access_note, b.created_at,
@@ -341,13 +344,14 @@ export function createApp() {
       ),
       pool.query(
         `select id, kind, title, counterparty, amount_pesewas::bigint as amount_pesewas, interest_pesewas::bigint as interest_pesewas,
-                interest_mode as "interestMode", due_date::text as "dueDate", recurrence, default_account_id as "defaultAccountId",
+                interest_mode as "interestMode", due_date::text as "dueDate", recurrence, debt_direction as "debtDirection", term_months as "termMonths", default_account_id as "defaultAccountId",
                 snoozed_until::text as "snoozedUntil", status
          from public.commitments where user_id = $1 and status = 'pending' order by due_date asc`,
         [userId]
       ),
       pool.query(
         `select t.id, t.kind, t.amount_pesewas::bigint as amount_pesewas, t.financial_date, t.category, t.note, t.source, t.created_at,
+                exists(select 1 from public.ledger_transactions r where r.reversal_of = t.id and r.user_id = t.user_id) as reversed,
                 coalesce(json_agg(json_build_object('accountId', e.account_id, 'accountName', a.name, 'signedPesewas', e.signed_pesewas))
                   filter (where e.id is not null), '[]') as effects
          from public.ledger_transactions t
@@ -372,10 +376,10 @@ export function createApp() {
     const reservedPesewas = commitments
       .filter(
         (item) =>
-          (item.kind === 'bill' || item.kind === 'debt' || item.kind === 'subscription') &&
-          (item.dueDate || '').slice(0, 7) <= currentMonthYm
+          (item.kind === 'bill' || item.kind === 'subscription' || (item.kind === 'debt' && item.debtDirection === 'i_owe')) &&
+          ((item.kind === 'debt' && item.recurrence === 'flexible') || (item.dueDate || '').slice(0, 7) <= currentMonthYm)
       )
-      .reduce((acc, item) => acc + item.amountPesewas, 0);
+      .reduce((acc, item) => acc + item.amountPesewas + (item.kind === 'debt' ? item.interestPesewas : 0), 0);
     const availablePesewas = confirmedPesewas - reservedPesewas;
 
     return c.json({
@@ -392,6 +396,7 @@ export function createApp() {
         category: t.category,
         note: t.note,
         source: t.source,
+        reversed: t.reversed,
         effects: t.effects,
       })),
     });
@@ -488,8 +493,13 @@ export function createApp() {
   app.get('/api/transactions', async (c) => {
     const userId = c.get('userId');
     const kind = c.req.query('kind');
+    const offset = Number(c.req.query('offset') || 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new DomainError('invalid_offset');
     const res = await pool.query(
       `select t.id, t.kind, t.amount_pesewas::bigint, t.financial_date, t.category, t.note, t.source, t.created_at,
+              (select original.kind from public.ledger_transactions original where original.id = t.reversal_of and original.user_id = t.user_id) as "reversedKind",
+              (select original.category from public.ledger_transactions original where original.id = t.reversal_of and original.user_id = t.user_id) as "reversedCategory",
+              exists(select 1 from public.ledger_transactions r where r.reversal_of = t.id and r.user_id = t.user_id) as reversed,
               coalesce(json_agg(json_build_object('accountId', e.account_id, 'accountName', a.name, 'signedPesewas', e.signed_pesewas))
                 filter (where e.id is not null), '[]') as effects
        from public.ledger_transactions t
@@ -497,12 +507,13 @@ export function createApp() {
        left join public.accounts a on a.id = e.account_id and a.user_id = e.user_id
        where t.user_id = $1 and ($2::text is null or t.kind = $2)
        group by t.id
-       order by t.financial_date desc, t.created_at desc
-       limit 100`,
-      [userId, kind || null]
+       order by t.financial_date desc, t.created_at desc, t.id desc
+       limit 101 offset $3`,
+      [userId, kind || null, offset]
     );
     return c.json({
-      transactions: res.rows.map((t) => ({
+      nextOffset: res.rows.length > 100 ? offset + 100 : null,
+      transactions: res.rows.slice(0, 100).map((t) => ({
         id: t.id,
         kind: t.kind,
         amountPesewas: Number(t.amount_pesewas),
@@ -510,6 +521,9 @@ export function createApp() {
         category: t.category,
         note: t.note,
         source: t.source,
+        reversedKind: t.reversedKind,
+        reversedCategory: t.reversedCategory,
+        reversed: t.reversed,
         effects: t.effects,
       })),
     });
@@ -527,6 +541,7 @@ export function createApp() {
     const id = assertUuid(c.req.param('id'), 'transactionId');
     const res = await pool.query(
       `select t.id, t.kind, t.amount_pesewas::bigint, t.financial_date, t.category, t.note, t.source, t.created_at,
+              exists(select 1 from public.ledger_transactions r where r.reversal_of = t.id and r.user_id = t.user_id) as reversed,
               coalesce(json_agg(json_build_object('accountId', e.account_id, 'accountName', a.name, 'signedPesewas', e.signed_pesewas))
                 filter (where e.id is not null), '[]') as effects
        from public.ledger_transactions t
@@ -547,6 +562,7 @@ export function createApp() {
         category: t.category,
         note: t.note,
         source: t.source,
+        reversed: t.reversed,
         effects: t.effects,
       },
     });
@@ -575,9 +591,10 @@ export function createApp() {
   // --- Commitments ---
   app.get('/api/commitments', async (c) => {
     const userId = c.get('userId');
+    await materializeOccurrences(userId);
     const res = await pool.query(
       `select id, kind, title, counterparty, amount_pesewas::bigint, interest_pesewas::bigint, interest_mode as "interestMode",
-              due_date::text as "dueDate", recurrence, default_account_id as "defaultAccountId",
+              due_date::text as "dueDate", recurrence, debt_direction as "debtDirection", term_months as "termMonths", default_account_id as "defaultAccountId",
               snoozed_until::text as "snoozedUntil", status, resolved_transaction_id as "resolvedTransactionId"
        from public.commitments where user_id = $1 order by status asc, due_date asc`,
       [userId]
@@ -621,51 +638,20 @@ export function createApp() {
   });
 
   app.patch('/api/commitments/:id', async (c) => {
-    const id = assertUuid(c.req.param('id'), 'commitment_id');
     const userId = c.get('userId');
-    const body = await readJsonObject<{
-      title?: unknown;
-      amountPesewas?: unknown;
-      dueDate?: unknown;
-      recurrence?: unknown;
-      counterparty?: unknown;
-      defaultAccountId?: unknown;
-    }>(c);
-    const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
-    const amountPesewas = Number(body.amountPesewas);
-    const dueDate = typeof body.dueDate === 'string' ? body.dueDate.slice(0, 10) : '';
-    const recurrence = typeof body.recurrence === 'string' ? body.recurrence : 'once';
-    const counterparty = typeof body.counterparty === 'string' ? body.counterparty.trim().slice(0, 80) || null : null;
-    const defaultAccountId =
-      typeof body.defaultAccountId === 'string' && body.defaultAccountId.trim().length > 0
-        ? body.defaultAccountId.trim()
-        : null;
-
-    if (!title || !Number.isSafeInteger(amountPesewas) || amountPesewas <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-      return c.json({ error: 'invalid_commitment_update' }, 400);
-    }
-
-    const res = await pool.query(
-      `update public.commitments
-       set title = $1,
-           amount_pesewas = $2,
-           due_date = $3,
-           recurrence = $4,
-           counterparty = $5,
-           default_account_id = $6
-       where id = $7 and user_id = $8 and status = 'pending'
-       returning id`,
-      [title, amountPesewas, dueDate, recurrence, counterparty, defaultAccountId, id, userId]
-    );
-    if (!res.rowCount) return c.json({ error: 'commitment_not_found' }, 404);
-    return c.json({ updated: true, id });
+    const body = await readJsonObject(c);
+    const res = await updateCommitment(userId, c.req.param('id'), body as Parameters<typeof updateCommitment>[2]);
+    return c.json(res);
   });
 
   app.post('/api/commitments/:id/dismiss', async (c) => {
     const userId = c.get('userId');
     const id = assertUuid(c.req.param('id'), 'commitmentId');
     const res = await pool.query(
-      `update public.commitments set status = 'dismissed' where id = $1 and user_id = $2 and status = 'pending' returning id`,
+      `with target as (select series_id, due_date from public.commitments where id = $1 and user_id = $2 and status = 'pending')
+       update public.commitments c set status = 'dismissed', series_stopped = true
+       from target where c.user_id = $2 and c.status = 'pending' and
+         (c.id = $1 or (target.series_id is not null and c.series_id = target.series_id and c.due_date >= target.due_date)) returning c.id`,
       [id, userId]
     );
     if (!res.rowCount) return c.json({ error: 'commitment_not_found' }, 404);

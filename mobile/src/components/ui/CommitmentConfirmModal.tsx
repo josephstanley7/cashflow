@@ -31,13 +31,13 @@ export function CommitmentConfirmModal({
   if (commitment && commitment.id !== lastId) {
     setLastId(commitment.id);
     setSelectedAccountId(commitment.defaultAccountId ?? accounts[0]?.id ?? '');
-    setAmountText((commitment.amountPesewas / 100).toFixed(2));
+    setAmountText(((commitment.amountPesewas + (commitment.kind === 'debt' ? commitment.interestPesewas : 0)) / 100).toFixed(2));
     setError(null);
   }
 
   if (!commitment) return null;
 
-  const isIncome = commitment.kind === 'expected_income';
+  const isIncome = commitment.kind === 'expected_income' || (commitment.kind === 'debt' && commitment.debtDirection === 'owed_to_me');
   const resolvedAccountId =
     accounts.some((a) => a.id === selectedAccountId)
       ? selectedAccountId
@@ -139,6 +139,11 @@ export function CommitmentConfirmModal({
 
             <View style={[styles.amountBox, { backgroundColor: colors.soft, borderColor: colors.border }]}>
               <Text style={[styles.label, { color: colors.inkMuted }]}>Actual amount (GH₵)</Text>
+              {commitment.kind === 'debt' && (
+                <Text style={{ color: colors.inkMuted, fontFamily: fonts.regular, fontSize: 12 }}>
+                  Remaining principal {formatGHS(commitment.amountPesewas)} · Interest {formatGHS(commitment.interestPesewas)}. Enter a partial or full payment. Interest is paid first.
+                </Text>
+              )}
               <TextInput
                 value={amountText}
                 onChangeText={(t) => {

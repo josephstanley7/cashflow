@@ -64,6 +64,10 @@ export default function ActivityScreen() {
 
   function confirmDeleteTx(tx: LedgerTransaction) {
     if (busy || !token) return;
+    if (tx.reversed) {
+      showToast('This transaction has already been reversed', 'info');
+      return;
+    }
     if (tx.kind === 'reversal' || tx.kind === 'adjustment') {
       showToast('Reversals and adjustments are part of your audit trail and stay in your history', 'info');
       return;
@@ -88,7 +92,6 @@ export default function ActivityScreen() {
         await api.reverseTransaction(token, action.tx.id, { requestId: newRequestId(), reopenCommitment: true });
       } else {
         await api.deleteTransaction(token, action.tx.id);
-        setTransactions((prev) => prev.filter((item) => item.id !== action.tx.id));
       }
       setPendingAction(null);
       await refresh();
@@ -278,7 +281,8 @@ export default function ActivityScreen() {
                 const isInc = tx.kind === 'income';
                 const amtColor = isExp ? colors.expense : isInc ? colors.income : colors.info;
                 const amtBg = isExp ? colors.expenseSoft : isInc ? colors.incomeSoft : colors.infoSoft;
-                const signed = isExp ? -tx.amountPesewas : tx.amountPesewas;
+                const signed = isExp || (tx.kind === 'reversal' && tx.reversedKind === 'income')
+                  ? -tx.amountPesewas : tx.amountPesewas;
                 const accountSummary =
                   tx.kind === 'transfer' && tx.effects.length === 2
                     ? `${tx.effects[0].accountName} -> ${tx.effects[1].accountName}`
@@ -308,7 +312,7 @@ export default function ActivityScreen() {
                         <View style={{ flex: 1 }}>
                           <Text style={[styles.rowTitle, { color: colors.ink }]}>{tx.note || tx.category || tx.kind}</Text>
                           <Text style={[styles.rowSub, { color: colors.inkMuted }]}>
-                            {accountSummary} · {tx.financialDate.slice(0, 10)}
+                            {accountSummary} · {tx.financialDate.slice(0, 10)}{tx.reversed ? ' · Reversed' : tx.kind === 'reversal' ? ' · Reversal' : ''}
                           </Text>
                         </View>
                         <Text style={[styles.amount, { color: amtColor }]}>
@@ -330,12 +334,12 @@ export default function ActivityScreen() {
         visible={pendingAction !== null}
         busy={busy}
         icon={pendingAction?.mode === 'reverse' ? 'undo' : 'delete-outline'}
-        title={pendingAction?.mode === 'reverse' ? 'Reverse this payment?' : 'Delete transaction?'}
+        title={pendingAction?.mode === 'reverse' ? 'Reverse this payment?' : 'Reverse this transaction?'}
         message={
           pendingAction
             ? pendingAction.mode === 'reverse'
               ? `"${pendingAction.tx.note || pendingAction.tx.category || pendingAction.tx.kind}" (${formatGHS(pendingAction.tx.amountPesewas)}) was posted from a scheduled item. Reversing gives the money back to the account and reopens the item so you can confirm it again. Your history stays intact.`
-              : `Remove "${pendingAction.tx.note || pendingAction.tx.category || pendingAction.tx.kind}" (${formatGHS(pendingAction.tx.amountPesewas)}) from your ledger? Your account balance updates right away.`
+              : `Reverse "${pendingAction.tx.note || pendingAction.tx.category || pendingAction.tx.kind}" (${formatGHS(pendingAction.tx.amountPesewas)})? Your balance updates and the original entry stays in your history.`
             : ''
         }
         confirmLabel={pendingAction?.mode === 'reverse' ? 'Reverse and reopen' : 'Delete'}
